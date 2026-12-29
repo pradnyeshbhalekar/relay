@@ -136,8 +136,8 @@ struct MenuView: View {
         switch monitor.callState {
         case .idle: monitor.wasNotAnswered ? "Not answered" : "No call"
         case .calling: "Calling…"
-        case .ringing: "Ringing"
-        case .onCall: "On a call"
+        case .ringing: "\(monitor.caller ?? "Unknown caller") is calling"
+        case .onCall: monitor.caller.map { "On a call with \($0)" } ?? "On a call"
         case .unknown: "Unknown"
         }
     }

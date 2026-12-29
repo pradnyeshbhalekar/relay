@@ -29,6 +29,8 @@ To keep it, quit Relay, then drag `Relay.app` from `build/Build/Products/Release
 - Numbers can have 3 to 20 digits and an optional `+` at the start. Spaces and dashes are rejected.
 - Type a name or number to search the phone's contacts. Clicking one fills in its number; press Dial to call.
 - Contacts are read when the phone connects. Click the reload button after changing one on the phone.
+- When the phone rings, Relay and the Mac notification show the caller's contact name, or their number if they aren't in contacts. Hidden numbers show as "Unknown caller".
+- The notification disappears when the ringing stops, so check the phone for missed calls.
 - Hang up also declines a call that is ringing.
 - The call status is checked about every 1.5 seconds, so it can lag slightly.
 - A call you dialed shows "Calling…" until it's picked up. If it never is, Relay shows "Not answered" for 10 seconds.

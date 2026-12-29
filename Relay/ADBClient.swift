@@ -8,6 +8,12 @@ enum CallState: Equatable, Sendable {
     case idle, ringing, calling, onCall, unknown
 }
 
+struct PhoneStatus: Equatable, Sendable {
+    let callState: CallState
+    /// Only known while the phone rings, and nil if the caller hides their number.
+    let incomingNumber: String?
+}
+
 struct Contact: Identifiable, Hashable, Sendable {
     let name: String
     let number: String
@@ -64,15 +70,15 @@ struct ADBClient: Sendable {
 
     // MARK: Phone actions
 
-    func callState() async throws -> CallState {
-        try await callState(on: connectedDevice())
+    func status() async throws -> PhoneStatus {
+        try await status(on: connectedDevice())
     }
 
     func dial(_ number: String) async throws {
         // Checked before any command runs: the phone's shell will parse this text.
         guard Self.isValidNumber(number) else { throw ADBError.invalidNumber }
         let device = try await connectedDevice()
-        let state = try await callState(on: device)
+        let state = try await status(on: device).callState
         guard state == .idle || state == .unknown else { throw ADBError.alreadyOnCall }
         let output = try await shell(
             "am start -a android.intent.action.CALL -d tel:\(number)", on: device)
@@ -85,7 +91,7 @@ struct ADBClient: Sendable {
 
     func answer() async throws {
         let device = try await connectedDevice()
-        guard try await callState(on: device) == .ringing else { throw ADBError.notRinging }
+        guard try await status(on: device).callState == .ringing else { throw ADBError.notRinging }
         _ = try await shell("input keyevent KEYCODE_CALL", on: device)
     }
 
@@ -93,7 +99,7 @@ struct ADBClient: Sendable {
     func hangUp() async throws {
         let device = try await connectedDevice()
         // With no call in progress, this key would turn the phone's screen off instead.
-        let state = try await callState(on: device)
+        let state = try await status(on: device).callState
         guard state == .onCall || state == .calling || state == .ringing else { throw ADBError.notOnCall }
         _ = try await shell("input keyevent KEYCODE_ENDCALL", on: device)
     }
@@ -155,6 +161,34 @@ struct ADBClient: Sendable {
         return values.contains(0) ? .idle : .unknown
     }
 
+    /// Each SIM lists its call state, then its incoming number. Only a ringing SIM's number counts.
+    static func parseIncomingNumber(_ output: String) -> String? {
+        var isRinging = false
+        for line in output.split(whereSeparator: \.isNewline) {
+            if let range = line.range(of: "mCallState=") {
+                isRinging = line[range.upperBound...].hasPrefix("1")
+            } else if isRinging, let range = line.range(of: "mCallIncomingNumber=") {
+                let number = line[range.upperBound...].trimmingCharacters(in: .whitespaces)
+                if isValidNumber(number) { return number }
+            }
+        }
+        return nil
+    }
+
+    /// Finds the contact's name even if only one of the numbers has a country code.
+    static func contactName(for number: String, in contacts: [Contact]) -> String? {
+        if let exact = contacts.first(where: { $0.number == number }) { return exact.name }
+        func digits(_ text: String) -> Substring { text.drop { $0 == "+" || $0 == "0" } }
+        let target = digits(number)
+        let names = Set(contacts.filter {
+            let other = digits($0.number)
+            return min(target.count, other.count) >= 8
+                && (target.hasSuffix(other) || other.hasSuffix(target))
+        }.map(\.name))
+        // If different people match, the number is safer than a wrong name.
+        return names.count == 1 ? names.first : nil
+    }
+
     /// Reads lines like `Row: 0 data1=+1 415-555-0123, starred=0, display_name=Sam`.
     /// The name comes last because it can contain commas.
     static func parseContacts(_ output: String) -> [Contact] {
@@ -190,12 +224,14 @@ struct ADBClient: Sendable {
         return try Self.parseDevice(result.output)
     }
 
-    private func callState(on device: String) async throws -> CallState {
-        // Filtered on the phone, because the full output can include phone numbers.
+    private func status(on device: String) async throws -> PhoneStatus {
+        // Filtered on the phone, so only the lines needed here reach the Mac.
         // "|| true" stops "no match" from counting as a failed command.
         let output = try await shell(
-            "dumpsys telephony.registry | grep -E 'mCallState|mPreciseCallState' || true", on: device)
-        return Self.parseCallState(output)
+            "dumpsys telephony.registry | grep -E 'mCallState|mPreciseCallState|mCallIncomingNumber' || true", on: device)
+        return PhoneStatus(
+            callState: Self.parseCallState(output),
+            incomingNumber: Self.parseIncomingNumber(output))
     }
 
     private func shell(_ command: String, on device: String) async throws -> String {

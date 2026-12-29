@@ -5,6 +5,7 @@ import Observation
 @MainActor @Observable
 final class PhoneMonitor {
     private(set) var callState = CallState.unknown
+    private(set) var incomingNumber: String?
     private(set) var connectionError: ADBError?
     private(set) var actionError: ADBError?
     private(set) var hasChecked = false
@@ -15,12 +16,19 @@ final class PhoneMonitor {
     private(set) var contactsError: ADBError?
     private(set) var isLoadingContacts = false
 
-    @ObservationIgnored var onRinging: () -> Void = {}
+    /// Called when ringing starts, and again (false) if the caller becomes known a moment later.
+    @ObservationIgnored var onRinging: (_ caller: String?, _ isNewCall: Bool) -> Void = { _, _ in }
+    @ObservationIgnored var onRingingEnded: () -> Void = {}
     @ObservationIgnored private let adb = ADBClient()
     @ObservationIgnored private var latestCheck = 0
     @ObservationIgnored private var clearResult: Task<Void, Never>?
     @ObservationIgnored private var polling: Task<Void, Never>?
     @ObservationIgnored private var activity: (any NSObjectProtocol)?
+
+    /// The caller's contact name, or their number if they aren't in contacts.
+    var caller: String? {
+        incomingNumber.map { ADBClient.contactName(for: $0, in: contacts) ?? $0 }
+    }
 
     var isConnected: Bool { hasChecked && connectionError == nil }
 
@@ -66,20 +74,27 @@ final class PhoneMonitor {
     private func refresh() async {
         latestCheck += 1
         let check = latestCheck
-        let result: Result<CallState, ADBError>
-        do { result = .success(try await adb.callState()) } catch { result = .failure(Self.adbError(error)) }
+        let result: Result<PhoneStatus, ADBError>
+        do { result = .success(try await adb.status()) } catch { result = .failure(Self.adbError(error)) }
         // A newer check has started, so this answer may be out of date.
         guard check == latestCheck else { return }
 
         let previous = callState
+        let previousNumber = incomingNumber
         let wasConnected = isConnected
         switch result {
-        case .success(let state):
+        case .success(let status):
             connectionError = nil
-            callState = state
+            callState = status.callState
+            switch callState {
+            case .ringing: incomingNumber = status.incomingNumber
+            case .onCall: break  // Keep showing who called after answering.
+            case .idle, .calling, .unknown: incomingNumber = nil
+            }
         case .failure(let error):
             connectionError = error
             callState = .unknown
+            incomingNumber = nil
         }
         hasChecked = true
         if isConnected && !wasConnected { loadContacts() }
@@ -93,7 +108,15 @@ final class PhoneMonitor {
                 }
             }
         }
-        if callState == .ringing && previous != .ringing { onRinging() }
+        if callState == .ringing {
+            if previous != .ringing {
+                onRinging(caller, true)
+            } else if previousNumber == nil && incomingNumber != nil {
+                onRinging(caller, false)
+            }
+        } else if previous == .ringing {
+            onRingingEnded()
+        }
     }
 
     private static func adbError(_ error: any Error) -> ADBError {

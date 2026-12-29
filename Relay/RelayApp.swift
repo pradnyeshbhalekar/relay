@@ -40,15 +40,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         Task { _ = try? await center.requestAuthorization(options: [.alert, .sound]) }
-        monitor.onRinging = {
+        monitor.onRinging = { caller, isNewCall in
             let content = UNMutableNotificationContent()
-            content.title = "Pixel is ringing"
+            content.title = "\(caller ?? "Unknown caller") is calling"
             content.body = "Open Relay in the menu bar to answer or hang up."
-            content.sound = .default
+            content.sound = isNewCall ? .default : nil
             Task {
                 try? await UNUserNotificationCenter.current().add(
                     UNNotificationRequest(identifier: "ringing", content: content, trigger: nil))
             }
+        }
+        // Otherwise macOS would keep the caller's name in Notification Center.
+        monitor.onRingingEnded = {
+            let center = UNUserNotificationCenter.current()
+            center.removePendingNotificationRequests(withIdentifiers: ["ringing"])
+            center.removeDeliveredNotifications(withIdentifiers: ["ringing"])
         }
         monitor.start()
     }
