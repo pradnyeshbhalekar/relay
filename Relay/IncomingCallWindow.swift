@@ -40,7 +40,8 @@ final class IncomingCallWindow {
         }
         panel.orderFrontRegardless()
         self.panel = panel
-        startRingtone()
+        // A ringtone would be heard by the person you're already talking to.
+        if !monitor.isSecondCall { startRingtone() }
     }
 
     func close() {
@@ -89,7 +90,7 @@ private struct IncomingCallView: View {
                 avatar
                 VStack(alignment: .leading, spacing: 2) {
                     Text(monitor.caller ?? "Unknown caller").font(.title3.bold()).lineLimit(1)
-                    Text(monitor.actionError?.message ?? "Pixel call")
+                    Text(monitor.actionError?.message ?? (monitor.isSecondCall ? "Second call" : "Pixel call"))
                         .foregroundStyle(monitor.actionError == nil ? Color.secondary : .red)
                         .lineLimit(2)
                 }
@@ -104,7 +105,12 @@ private struct IncomingCallView: View {
             .frame(height: 56)
 
             HStack(spacing: 10) {
-                callButton("Decline", "phone.down.fill", .red) { monitor.hangUp() }
+                if monitor.isSecondCall {
+                    // Declining could end the current call, so this only hides the window.
+                    callButton("Ignore", "bell.slash.fill", .gray, action: dismiss)
+                } else {
+                    callButton("Decline", "phone.down.fill", .red) { monitor.hangUp() }
+                }
                 callButton("Accept", "phone.fill", .green) { monitor.answer() }
             }
             .disabled(monitor.isBusy)

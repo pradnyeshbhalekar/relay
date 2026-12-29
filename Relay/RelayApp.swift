@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct RelayApp: App {
@@ -6,7 +7,7 @@ struct RelayApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuView(monitor: delegate.monitor)
+            MenuView(monitor: delegate.monitor, notifications: delegate.notifications)
         } label: {
             MenuBarIcon(monitor: delegate.monitor)
         }
@@ -32,13 +33,25 @@ private struct MenuBarIcon: View {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     let monitor = PhoneMonitor()
+    let notifications = NotificationMonitor()
     private lazy var callWindow = IncomingCallWindow(monitor: monitor)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         monitor.onRinging = { [weak self] in self?.callWindow.show() }
         monitor.onRingingEnded = { [weak self] in self?.callWindow.close() }
         monitor.start()
+
+        UNUserNotificationCenter.current().delegate = self
+        Task { await notifications.askPermission() }
+        notifications.start()
+    }
+
+    // Shows banners even while Relay's own menu is open.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
     }
 }

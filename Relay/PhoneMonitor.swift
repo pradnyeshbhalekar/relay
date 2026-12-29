@@ -6,6 +6,8 @@ import Observation
 final class PhoneMonitor {
     private(set) var callState = CallState.unknown
     private(set) var incomingNumber: String?
+    /// True while a second call rings during another call.
+    private(set) var isSecondCall = false
     private(set) var connectionError: ADBError?
     private(set) var actionError: ADBError?
     private(set) var hasChecked = false
@@ -46,7 +48,10 @@ final class PhoneMonitor {
 
     func dial(_ number: String) { perform { try await $0.dial(number) } }
     func answer() { perform { try await $0.answer() } }
-    func hangUp() { perform { try await $0.hangUp() } }
+    func hangUp() {
+        guard !isSecondCall else { return actionError = .secondCallRinging }
+        perform { try await $0.hangUp() }
+    }
 
     /// Contacts stay in memory only, and are read again each time the phone reconnects.
     func loadContacts() {
@@ -84,6 +89,9 @@ final class PhoneMonitor {
         case .success(let status):
             connectionError = nil
             callState = status.callState
+            // Also true if a call was already going when the ringing started.
+            isSecondCall = callState == .ringing
+                && (status.isSecondCall || previous == .onCall || isSecondCall)
             switch callState {
             case .ringing: incomingNumber = status.incomingNumber
             case .onCall: break  // Keep showing who called after answering.
@@ -92,6 +100,7 @@ final class PhoneMonitor {
         case .failure(let error):
             connectionError = error
             callState = .unknown
+            isSecondCall = false
             incomingNumber = nil
         }
         hasChecked = true

@@ -1,7 +1,7 @@
 import Foundation
 
-// Everything that talks to the phone lives in this file.
-// It has no UI code, so new phone features can be added here later.
+// Everything that talks to the phone lives here and in the other ADB files.
+// None of them have UI code.
 
 enum CallState: Equatable, Sendable {
     /// `calling` is an outgoing call that hasn't been picked up yet.
@@ -12,6 +12,8 @@ struct PhoneStatus: Equatable, Sendable {
     let callState: CallState
     /// Only known while the phone rings, and nil if the caller hides their number.
     let incomingNumber: String?
+    /// True when a second call rings while another is active or on hold.
+    let isSecondCall: Bool
 }
 
 struct Contact: Identifiable, Hashable, Sendable {
@@ -31,6 +33,7 @@ enum ADBError: Error, Equatable {
     case notRinging
     case notOnCall
     case alreadyOnCall
+    case secondCallRinging
     case timedOut
     case contactsUnavailable
     case commandFailed
@@ -40,13 +43,13 @@ enum ADBError: Error, Equatable {
         case .adbMissing:
             "adb isn't installed. In Terminal, run: brew install --cask android-platform-tools"
         case .disconnected:
-            "Phone disconnected. Plug in the Pixel and check that USB debugging is on."
+            "Phone disconnected. Plug it in with USB debugging on, or turn on Wireless debugging on the same Wi-Fi."
         case .unauthorized:
             "Phone unauthorized. Unlock the Pixel and tap Allow on “Allow USB debugging?”"
         case .offline:
-            "The phone isn't responding. Unplug the cable and plug it back in."
+            "The phone isn't responding. Reconnect the cable, or turn Wireless debugging off and on."
         case .multipleDevices:
-            "More than one device connected. Unplug the others and turn off Wireless debugging."
+            "More than one device connected. Disconnect the others so only your Pixel is left."
         case .invalidNumber:
             "Invalid number. Use 3 to 20 digits, with an optional + at the start and no spaces."
         case .notRinging:
@@ -55,6 +58,8 @@ enum ADBError: Error, Equatable {
             "There's no call to hang up."
         case .alreadyOnCall:
             "The phone is already ringing or on a call."
+        case .secondCallRinging:
+            "A second call is ringing. Use the phone to choose which call to end."
         case .timedOut:
             "The phone took too long to respond. Check its screen before trying again."
         case .contactsUnavailable:
@@ -99,7 +104,10 @@ struct ADBClient: Sendable {
     func hangUp() async throws {
         let device = try await connectedDevice()
         // With no call in progress, this key would turn the phone's screen off instead.
-        let state = try await status(on: device).callState
+        let status = try await status(on: device)
+        // The key can't say which call to end, so it could cut off the one you're on.
+        guard !status.isSecondCall else { throw ADBError.secondCallRinging }
+        let state = status.callState
         guard state == .onCall || state == .calling || state == .ringing else { throw ADBError.notOnCall }
         _ = try await shell("input keyevent KEYCODE_ENDCALL", on: device)
     }
@@ -131,13 +139,27 @@ struct ADBClient: Sendable {
         let devices = output.split(whereSeparator: \.isNewline)
             .map { $0.split(separator: "\t") }
             .filter { $0.count >= 2 }
-        guard devices.count <= 1 else { throw ADBError.multipleDevices }
-        guard let device = devices.first else { throw ADBError.disconnected }
+        // A phone on both USB and Wi-Fi is listed twice, but it's still one phone.
+        guard Set(devices.map { hardwareSerial(String($0[0])) }).count <= 1 else {
+            throw ADBError.multipleDevices
+        }
+        // Prefer a working connection, then the cable.
+        let ready = devices.filter { $0[1] == "device" }
+        let candidates = ready.isEmpty ? devices : ready
+        guard let device = candidates.first(where: { !$0[0].contains("._adb-tls") }) ?? candidates.first
+        else { throw ADBError.disconnected }
         switch device[1] {
         case "device": return String(device[0])
         case "unauthorized", "authorizing": throw ADBError.unauthorized
         default: throw ADBError.offline
         }
+    }
+
+    /// Over Wi-Fi, SERIAL is listed as `adb-SERIAL-abc123._adb-tls-connect._tcp`.
+    private static func hardwareSerial(_ name: String) -> String {
+        guard name.hasPrefix("adb-"), let end = name.range(of: "._adb-tls") else { return name }
+        let parts = name[..<end.lowerBound].split(separator: "-")
+        return parts.count >= 3 ? parts[1..<(parts.count - 1)].joined(separator: "-") : name
     }
 
     /// With two SIMs there are two lines. Ringing wins, then on a call.
@@ -149,16 +171,27 @@ struct ADBClient: Sendable {
         }
         if values.contains(1) { return .ringing }
         if values.contains(2) {
-            let label = "Foreground call state: "
-            let precise = output.split(whereSeparator: \.isNewline).compactMap { line -> Int? in
-                guard let range = line.range(of: label) else { return nil }
-                return Int(line[range.upperBound...].prefix(while: \.isNumber))
-            }
+            let precise = preciseStates("Foreground", in: output)
             // 1 is active, 3 is dialing, 4 is ringing at the other end.
             let isWaiting = precise.contains(3) || precise.contains(4)
             return isWaiting && !precise.contains(1) ? .calling : .onCall
         }
         return values.contains(0) ? .idle : .unknown
+    }
+
+    static func parseIsSecondCall(_ output: String) -> Bool {
+        guard parseCallState(output) == .ringing else { return false }
+        // 1 is active, 2 is on hold, 6 is a waiting call.
+        let current = preciseStates("Foreground", in: output) + preciseStates("Background", in: output)
+        return current.contains(1) || current.contains(2)
+            || preciseStates("Ringing", in: output).contains(6)
+    }
+
+    private static func preciseStates(_ kind: String, in output: String) -> [Int] {
+        output.split(whereSeparator: \.isNewline).compactMap { line in
+            guard let range = line.range(of: "\(kind) call state: ") else { return nil }
+            return Int(line[range.upperBound...].prefix(while: \.isNumber))
+        }
     }
 
     /// Each SIM lists its call state, then its incoming number. Only a ringing SIM's number counts.
@@ -218,7 +251,7 @@ struct ADBClient: Sendable {
 
     // MARK: Running adb
 
-    private func connectedDevice() async throws -> String {
+    func connectedDevice() async throws -> String {
         let result = try await run(["devices"])
         guard result.status == 0 else { throw ADBError.commandFailed }
         return try Self.parseDevice(result.output)
@@ -231,10 +264,11 @@ struct ADBClient: Sendable {
             "dumpsys telephony.registry | grep -E 'mCallState|mPreciseCallState|mCallIncomingNumber' || true", on: device)
         return PhoneStatus(
             callState: Self.parseCallState(output),
-            incomingNumber: Self.parseIncomingNumber(output))
+            incomingNumber: Self.parseIncomingNumber(output),
+            isSecondCall: Self.parseIsSecondCall(output))
     }
 
-    private func shell(_ command: String, on device: String) async throws -> String {
+    func shell(_ command: String, on device: String) async throws -> String {
         let result = try await run(["-s", device, "shell", command])
         guard result.status == 0 else { throw ADBError.commandFailed }
         return result.output

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MenuView: View {
     let monitor: PhoneMonitor
+    let notifications: NotificationMonitor
     @State private var number = ""
 
     private var trimmedNumber: String {
@@ -52,7 +53,7 @@ struct MenuView: View {
                     Label("Hang up", systemImage: "phone.down.fill").frame(maxWidth: .infinity)
                 }
                 .tint(.red)
-                .disabled(monitor.isBusy || !hasCall)
+                .disabled(monitor.isBusy || !hasCall || monitor.isSecondCall)
             }
             .buttonStyle(.borderedProminent)
 
@@ -64,11 +65,26 @@ struct MenuView: View {
             }
 
             Divider()
+            Menu("Notifications from…") {
+                ForEach(notifications.listedApps, id: \.self) { app in
+                    Toggle(AppStyle.name(of: app), isOn: Binding(
+                        get: { notifications.chosenApps.contains(app) },
+                        set: { notifications.setApp(app, isOn: $0) }))
+                }
+            }
+            if !notifications.isAllowed {
+                Text("Notifications are off for Relay. Turn them on in System Settings > Notifications.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            OpenAtLoginToggle()
             Button("Quit Relay") { NSApplication.shared.terminate(nil) }
                 .buttonStyle(.plain)
         }
         .padding()
         .frame(width: 320)
+        .task { await notifications.updatePermission() }
     }
 
     private var contactList: some View {
