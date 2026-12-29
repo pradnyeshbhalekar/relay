@@ -1,5 +1,4 @@
 import SwiftUI
-import UserNotifications
 
 @main
 struct RelayApp: App {
@@ -33,36 +32,13 @@ private struct MenuBarIcon: View {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     let monitor = PhoneMonitor()
+    private lazy var callWindow = IncomingCallWindow(monitor: monitor)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let center = UNUserNotificationCenter.current()
-        center.delegate = self
-        Task { _ = try? await center.requestAuthorization(options: [.alert, .sound]) }
-        monitor.onRinging = { caller, isNewCall in
-            let content = UNMutableNotificationContent()
-            content.title = "\(caller ?? "Unknown caller") is calling"
-            content.body = "Open Relay in the menu bar to answer or hang up."
-            content.sound = isNewCall ? .default : nil
-            Task {
-                try? await UNUserNotificationCenter.current().add(
-                    UNNotificationRequest(identifier: "ringing", content: content, trigger: nil))
-            }
-        }
-        // Otherwise macOS would keep the caller's name in Notification Center.
-        monitor.onRingingEnded = {
-            let center = UNUserNotificationCenter.current()
-            center.removePendingNotificationRequests(withIdentifiers: ["ringing"])
-            center.removeDeliveredNotifications(withIdentifiers: ["ringing"])
-        }
+        monitor.onRinging = { [weak self] in self?.callWindow.show() }
+        monitor.onRingingEnded = { [weak self] in self?.callWindow.close() }
         monitor.start()
-    }
-
-    // Shows the banner even while Relay's own menu is open.
-    nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        [.banner, .sound]
     }
 }

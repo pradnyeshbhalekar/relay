@@ -16,8 +16,7 @@ final class PhoneMonitor {
     private(set) var contactsError: ADBError?
     private(set) var isLoadingContacts = false
 
-    /// Called when ringing starts, and again (false) if the caller becomes known a moment later.
-    @ObservationIgnored var onRinging: (_ caller: String?, _ isNewCall: Bool) -> Void = { _, _ in }
+    @ObservationIgnored var onRinging: () -> Void = {}
     @ObservationIgnored var onRingingEnded: () -> Void = {}
     @ObservationIgnored private let adb = ADBClient()
     @ObservationIgnored private var latestCheck = 0
@@ -80,7 +79,6 @@ final class PhoneMonitor {
         guard check == latestCheck else { return }
 
         let previous = callState
-        let previousNumber = incomingNumber
         let wasConnected = isConnected
         switch result {
         case .success(let status):
@@ -110,9 +108,8 @@ final class PhoneMonitor {
         }
         if callState == .ringing {
             if previous != .ringing {
-                onRinging(caller, true)
-            } else if previousNumber == nil && incomingNumber != nil {
-                onRinging(caller, false)
+                actionError = nil
+                onRinging()
             }
         } else if previous == .ringing {
             onRingingEnded()
