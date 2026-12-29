@@ -17,6 +17,32 @@ struct PhoneCall: Decodable, Equatable, Sendable {
     let id: String
     let state: State
     let number: String
+    /// When it was picked up, in milliseconds. 0 until then.
+    var since: Double?
+}
+
+/// Where the current call's sound goes.
+struct CallAudio: Decodable, Equatable, Sendable {
+    let speaker, muted, hasSpeaker: Bool
+}
+
+struct PhoneInfo: Equatable, Sendable {
+    /// In percent, or nil if the phone doesn't know.
+    let battery: Int?
+    let isCharging: Bool
+    /// True while the phone plays the "find my phone" sound.
+    let isRinging: Bool
+}
+
+enum WebLink {
+    /// Only ordinary web pages, so a link can never open a file or another app.
+    static func parse(_ text: String) -> URL? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.utf8.count <= 2000, !text.contains(where: \.isWhitespace), let url = URL(string: text),
+            ["http", "https"].contains(url.scheme?.lowercased()), url.host()?.isEmpty == false
+        else { return nil }
+        return url
+    }
 }
 
 extension PhoneStatus {
@@ -76,12 +102,19 @@ final class Companion {
     private(set) var pairingError: ADBError?
     /// Nil while disconnected, or if the phone doesn't let Relay control calls.
     private(set) var calls: [PhoneCall]?
+    /// Nil when there is no call.
+    private(set) var audio: CallAudio?
+    /// Nil while disconnected.
+    private(set) var info: PhoneInfo?
     /// Whether contacts come from the companion app.
     private(set) var hasContacts = false
 
     @ObservationIgnored var onSnapshot: (NotificationSnapshot) -> Void = { _ in }
     @ObservationIgnored var onApp: (_ app: String, _ name: String, _ icon: Data?) -> Void = { _, _, _ in }
     @ObservationIgnored var onCalls: () -> Void = {}
+    @ObservationIgnored var onInfo: (PhoneInfo) -> Void = { _ in }
+    @ObservationIgnored var onLink: (URL) -> Void = { _ in }
+    @ObservationIgnored var onMissedCall: (_ number: String) -> Void = { _ in }
     @ObservationIgnored var onContacts: ([Contact]) -> Void = { _ in }
     @ObservationIgnored var onTexts: (Result<[TextChat], ADBError>) -> Void = { _ in }
     /// The phone only sends texts while this is on.
@@ -175,6 +208,16 @@ final class Companion {
         try await callRequest(call.state == .ringing ? "decline" : "hangUp", ["call": call.id])
     }
 
+    func setSpeaker(_ isOn: Bool) async throws { try await callRequest("speaker", ["on": isOn]) }
+    func setMuted(_ isOn: Bool) async throws { try await callRequest("mute", ["on": isOn]) }
+
+    func setRinging(_ isOn: Bool) async throws { try await callRequest("ring", ["on": isOn]) }
+
+    func sendLink(_ text: String) async throws {
+        guard let link = WebLink.parse(text) else { throw ADBError.notAWebLink }
+        try await callRequest("link", ["link": link.absoluteString])
+    }
+
     func reloadContacts() { send(["type": "contacts"]) }
 
     func reloadTexts() { send(["type": "texts", "open": wantsTexts]) }
@@ -192,7 +235,7 @@ final class Companion {
 
     private var ringingCall: PhoneCall? { calls?.first { $0.state == .ringing } }
 
-    private func callRequest(_ type: String, _ values: [String: String]) async throws {
+    private func callRequest(_ type: String, _ values: [String: any Sendable]) async throws {
         switch await request(type, values) {
         case .done: return
         case .failed(let name): throw ADBError(rawValue: name) ?? .commandFailed
@@ -200,7 +243,7 @@ final class Companion {
         }
     }
 
-    private func request(_ type: String, _ values: [String: String], timeout: Int = 10) async -> Answer {
+    private func request(_ type: String, _ values: [String: any Sendable], timeout: Int = 10) async -> Answer {
         let id = UUID().uuidString
         return await withCheckedContinuation { continuation in
             requests[id] = continuation
@@ -302,6 +345,8 @@ final class Companion {
         if pairing != nil { state = .searching }
         for id in Array(requests.keys) { finish(id, .dropped) }
         hasContacts = false
+        audio = nil
+        info = nil
         if calls != nil {
             calls = nil
             onCalls()
@@ -342,6 +387,10 @@ final class Companion {
         var allowed, failed: Bool?
         var chats: [TextChat]?
         var calls: [PhoneCall]?
+        var audio: CallAudio?
+        var number, link: String?
+        var battery: Int?
+        var charging, ringing: Bool?
         var people: [Person]?
         var apps: [String]?
         var items: [Item]?
@@ -354,7 +403,18 @@ final class Companion {
         switch message.type {
         case "calls":
             calls = message.allowed == true ? message.calls ?? [] : nil
+            audio = message.audio
             onCalls()
+        case "status":
+            let new = PhoneInfo(
+                battery: message.battery.flatMap { (0...100).contains($0) ? $0 : nil },
+                isCharging: message.charging == true, isRinging: message.ringing == true)
+            info = new
+            onInfo(new)
+        case "link":
+            if let link = message.link.flatMap(WebLink.parse) { onLink(link) }
+        case "missed":
+            onMissedCall(message.number ?? "")
         case "contacts":
             hasContacts = message.allowed == true
             guard hasContacts else { return }

@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// The Messages tab: recent texts, and one open conversation at a time.
@@ -126,11 +125,8 @@ struct MessagesView: View {
                     message.isMine ? AnyShapeStyle(.blue) : AnyShapeStyle(.quaternary),
                     in: RoundedRectangle(cornerRadius: 12))
             if !message.isMine, let code = TextMonitor.loginCode(in: message.text) {
-                Button("Copy code \(code)") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(code, forType: .string)
-                }
-                .controlSize(.small)
+                Button("Copy code \(code)") { NotificationMonitor.copy(code) }
+                    .controlSize(.small)
             }
             Text(message.hasFailed ? "Not sent" : time(message.sentAt))
                 .font(.caption2)

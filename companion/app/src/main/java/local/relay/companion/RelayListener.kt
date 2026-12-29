@@ -6,12 +6,16 @@ import android.app.KeyguardManager
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.RemoteInput
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -35,6 +39,18 @@ class RelayListener : NotificationListenerService() {
     @Volatile private var server: LinkServer? = null
     private var isWatchingContacts = false
     private var isWatchingTexts = false
+    private var isWatchingBattery = false
+    @Volatile private var battery = -1
+    @Volatile private var isCharging = false
+
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+            battery = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) * 100 / scale
+            isCharging = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+            server?.statusChanged()
+        }
+    }
 
     private val contactsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) { server?.contactsChanged() }
@@ -57,8 +73,13 @@ class RelayListener : NotificationListenerService() {
         super.onDestroy()
     }
 
-    override fun onNotificationPosted(sbn: StatusBarNotification) { server?.notificationsChanged() }
-    override fun onNotificationRemoved(sbn: StatusBarNotification) { server?.notificationsChanged() }
+    override fun onNotificationPosted(sbn: StatusBarNotification) = changed(sbn)
+    override fun onNotificationRemoved(sbn: StatusBarNotification) = changed(sbn)
+
+    private fun changed(sbn: StatusBarNotification) {
+        // Relay's own only matter for showing whether the phone is ringing.
+        if (sbn.packageName == packageName) server?.statusChanged() else server?.notificationsChanged()
+    }
 
     val isMacConnected get() = server?.isMacConnected == true
 
@@ -76,6 +97,8 @@ class RelayListener : NotificationListenerService() {
         isWatchingContacts = false
         if (isWatchingTexts) contentResolver.unregisterContentObserver(textsObserver)
         isWatchingTexts = false
+        if (isWatchingBattery) unregisterReceiver(batteryReceiver)
+        isWatchingBattery = false
         if (current === this) current = null
     }
 
@@ -154,6 +177,17 @@ class RelayListener : NotificationListenerService() {
 
     fun callsChanged() { server?.callsChanged() }
 
+    fun status(): JSONObject = JSONObject()
+        .put("type", "status")
+        .put("battery", battery)
+        .put("charging", isCharging)
+        .put("ringing", Alerts.isRinging(this))
+
+    /** Returns false if the Mac isn't connected. */
+    fun openOnMac(link: String) = server?.openOnMac(link) == true
+
+    fun callMissed(number: String) { server?.callMissed(number) }
+
     /** Called after calls, contacts or texts were allowed on the setup screen. */
     fun permissionsChanged() {
         startWatching()
@@ -164,6 +198,10 @@ class RelayListener : NotificationListenerService() {
 
     @Synchronized
     private fun startWatching() {
+        if (!isWatchingBattery) {
+            isWatchingBattery = true
+            registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }
         if (!isWatchingContacts && isAllowed(Manifest.permission.READ_CONTACTS)) {
             contentResolver.registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, contactsObserver)
             isWatchingContacts = true
@@ -180,6 +218,7 @@ class RelayListener : NotificationListenerService() {
         .put("type", "calls")
         .put("allowed", getSystemService(TelecomManager::class.java).hasManageOngoingCallsPermission())
         .put("calls", CallService.list())
+        .put("audio", CallService.audio() ?: JSONObject.NULL)
 
     fun contacts(): JSONObject {
         val people = JSONArray()

@@ -1,6 +1,10 @@
 package local.relay.companion
 
+import android.os.OutcomeReceiver
 import android.telecom.Call
+import android.telecom.CallEndpoint
+import android.telecom.CallEndpointException
+import android.telecom.DisconnectCause
 import android.telecom.InCallService
 import android.telecom.TelecomManager
 import android.telecom.VideoProfile
@@ -23,7 +27,42 @@ class CallService : InCallService() {
             return JSONArray(service.ids.keys.filter { it.parent == null }.mapNotNull { call ->
                 val state = stateName(call) ?: return@mapNotNull null
                 JSONObject().put("id", service.ids[call]).put("state", state).put("number", number(call))
+                    .put("since", call.details.connectTimeMillis)
             })
+        }
+
+        /** Where the current call's sound goes, or null if there is no call. */
+        fun audio(): JSONObject? {
+            val service = current ?: return null
+            if (service.ids.isEmpty()) return null
+            return JSONObject()
+                .put("speaker", service.endpoint?.endpointType == CallEndpoint.TYPE_SPEAKER)
+                .put("muted", service.isMuted)
+                .put("hasSpeaker", service.endpoints.any { it.endpointType == CallEndpoint.TYPE_SPEAKER })
+        }
+
+        fun setMuted(isOn: Boolean): String? {
+            val service = current?.takeIf { it.ids.isNotEmpty() } ?: return "notOnCall"
+            service.setMuted(isOn)
+            return null
+        }
+
+        /** Calls `done` once, with null if the sound moved, or the name of the error to show on the Mac. */
+        fun setSpeaker(isOn: Boolean, done: (String?) -> Unit) {
+            val service = current?.takeIf { it.ids.isNotEmpty() } ?: return done("notOnCall")
+            val isSpeaker = { endpoint: CallEndpoint -> endpoint.endpointType == CallEndpoint.TYPE_SPEAKER }
+            val target = if (isOn) service.endpoints.firstOrNull(isSpeaker) else {
+                // Back to where the sound was, such as headphones, or else the earpiece.
+                service.endpoints.firstOrNull { it == service.beforeSpeaker }
+                    ?: service.endpoints.firstOrNull { it.endpointType == CallEndpoint.TYPE_EARPIECE }
+                    ?: service.endpoints.firstOrNull { !isSpeaker(it) }
+            }
+            if (target == null) return done("audioNotChanged")
+            service.requestCallEndpointChange(target, service.mainExecutor,
+                object : OutcomeReceiver<Void, CallEndpointException> {
+                    override fun onResult(result: Void?) = done(null)
+                    override fun onError(error: CallEndpointException) = done("audioNotChanged")
+                })
         }
 
         /** Returns null if it worked, or the name of the error to show on the Mac. */
@@ -71,6 +110,27 @@ class CallService : InCallService() {
 
     private val ids = ConcurrentHashMap<Call, String>()
 
+    @Volatile private var endpoint: CallEndpoint? = null
+    @Volatile private var beforeSpeaker: CallEndpoint? = null
+    @Volatile private var endpoints = emptyList<CallEndpoint>()
+    @Volatile private var isMuted = false
+
+    override fun onCallEndpointChanged(callEndpoint: CallEndpoint) {
+        endpoint = callEndpoint
+        if (callEndpoint.endpointType != CallEndpoint.TYPE_SPEAKER) beforeSpeaker = callEndpoint
+        changed()
+    }
+
+    override fun onAvailableCallEndpointsChanged(availableEndpoints: List<CallEndpoint>) {
+        endpoints = availableEndpoints
+        changed()
+    }
+
+    override fun onMuteStateChanged(isMuted: Boolean) {
+        this.isMuted = isMuted
+        changed()
+    }
+
     private val callback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) = changed()
         override fun onDetailsChanged(call: Call, details: Call.Details) = changed()
@@ -88,6 +148,12 @@ class CallService : InCallService() {
         call.unregisterCallback(callback)
         ids.remove(call)
         changed()
+        val details = call.details
+        // Declined calls and ones answered on another device have a different cause.
+        if (details.callDirection == Call.Details.DIRECTION_INCOMING &&
+            details.disconnectCause?.code == DisconnectCause.MISSED) {
+            RelayListener.current?.callMissed(number(call))
+        }
     }
 
     override fun onDestroy() {

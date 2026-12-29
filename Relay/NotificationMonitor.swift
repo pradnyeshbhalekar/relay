@@ -11,12 +11,18 @@ final class NotificationMonitor {
     private(set) var isAllowed = true
 
     @ObservationIgnored var onNew: @MainActor (PhoneNotification) -> Void = NotificationMonitor.showOnMac
+    /// Called when a notification has gone from the phone, with the ones that are still there.
+    @ObservationIgnored var onCleared: @MainActor (_ remaining: Set<String>, _ apps: Set<String>) -> Void =
+        NotificationMonitor.clearOnMac
     @ObservationIgnored let companion: Companion
     @ObservationIgnored private let adb = ADBClient()
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var polling: Task<Void, Never>?
     /// What was already seen for each app. An app that isn't here hasn't been checked yet.
     @ObservationIgnored private var seen: [String: Set<String>] = [:]
+
+    /// Each app's notifications on the phone at the last check, by key.
+    @ObservationIgnored private var keys: [String: Set<String>] = [:]
 
     private static let savedKey = "notificationApps"
     private static let hiddenApps: Set = [
@@ -79,8 +85,13 @@ final class NotificationMonitor {
 
     private func take(_ snapshot: NotificationSnapshot, for asked: Set<String>? = nil) {
         if snapshot.apps != knownApps { knownApps.formUnion(snapshot.apps) }
+        let apps = (asked ?? chosenApps).intersection(chosenApps)
+        // Android briefly reports nothing at all while it restarts the companion app's access.
+        // Believing that would clear everything here, then show it all again as new.
+        if snapshot.apps.isEmpty && apps.contains(where: { seen[$0] != nil }) { return }
+        clearGone(from: snapshot, apps: apps)
 
-        for app in asked ?? chosenApps where chosenApps.contains(app) {
+        for app in apps {
             let current = snapshot.notifications.filter { $0.app == app && $0.isWorthShowing }
             let before = seen[app]
             // Apps often repost old notifications, so the content decides what's new.
@@ -90,21 +101,57 @@ final class NotificationMonitor {
         }
     }
 
+    private func clearGone(from snapshot: NotificationSnapshot, apps: Set<String>) {
+        var changed: Set<String> = []
+        for app in apps {
+            let current = Set(snapshot.notifications.filter { $0.app == app }.map(\.key))
+            // The first check also covers any left on the Mac since Relay last ran.
+            if keys[app].map({ !$0.isSubset(of: current) }) ?? true { changed.insert(app) }
+            keys[app] = current
+        }
+        if !changed.isEmpty { onCleared(Set(snapshot.notifications.map(\.key)), changed) }
+    }
+
+    private static func clearOnMac(remaining: Set<String>, apps: Set<String>) {
+        let checked = Date.now
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let gone = await center.deliveredNotifications().filter {
+                let info = $0.request.content.userInfo
+                guard let app = info["app"] as? String, let key = info["key"] as? String else { return false }
+                // Anything newer than this check may not have been on the phone's list yet.
+                return $0.date < checked && apps.contains(app) && !remaining.contains(key)
+            }
+            center.removeDeliveredNotifications(withIdentifiers: gone.map(\.request.identifier))
+        }
+    }
+
     private static func signature(_ item: PhoneNotification) -> String {
         // adb lists two times as "a/b". Without the key, both sources give the same result.
         [String(item.when.prefix { $0 != "/" }), item.title, item.text].joined(separator: "\u{0}")
     }
 
-    // MARK: Replies
+    // MARK: Buttons
 
-    static let replyCategory = "reply"
+    nonisolated static let copyAction = "copyCode"
 
-    static func addReplyButton() {
+    /// Every combination of buttons needs its own category.
+    private static func category(canReply: Bool, hasCode: Bool) -> String {
+        [canReply ? "reply" : "", hasCode ? "code" : ""].joined()
+    }
+
+    static func addButtons() {
         let reply = UNTextInputNotificationAction(
             identifier: "reply", title: "Reply", options: [],
             textInputButtonTitle: "Send", textInputPlaceholder: "Message")
+        let copy = UNNotificationAction(identifier: copyAction, title: "Copy code", options: [])
         UNUserNotificationCenter.current().setNotificationCategories([
-            UNNotificationCategory(identifier: replyCategory, actions: [reply], intentIdentifiers: [])
+            UNNotificationCategory(
+                identifier: category(canReply: true, hasCode: false), actions: [reply], intentIdentifiers: []),
+            UNNotificationCategory(
+                identifier: category(canReply: false, hasCode: true), actions: [copy], intentIdentifiers: []),
+            UNNotificationCategory(
+                identifier: category(canReply: true, hasCode: true), actions: [copy, reply], intentIdentifiers: []),
         ])
     }
 
@@ -120,6 +167,35 @@ final class NotificationMonitor {
             UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 
+    static func copy(_ code: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(code, forType: .string)
+    }
+
+    static func showLowBattery(_ level: Int) {
+        let content = UNMutableNotificationContent()
+        content.title = "Phone battery low"
+        content.body = "\(level)% left"
+        content.sound = .default
+        Task {
+            // The same identifier, so there's only ever one of these.
+            try? await UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: "battery", content: content, trigger: nil))
+        }
+    }
+
+    /// Contains the name or number, and stays in Notification Center until cleared.
+    static func showMissedCall(from caller: String?) {
+        let content = UNMutableNotificationContent()
+        content.title = "Missed call"
+        content.body = caller ?? "Unknown caller"
+        content.sound = .default
+        Task {
+            try? await UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        }
+    }
+
     private static func showOnMac(_ item: PhoneNotification) {
         let content = UNMutableNotificationContent()
         content.title = AppStyle.name(of: item.app)
@@ -127,10 +203,10 @@ final class NotificationMonitor {
         content.body = item.text
         content.sound = .default
         content.threadIdentifier = item.app
-        if item.canReply {
-            content.categoryIdentifier = replyCategory
-            content.userInfo = ["key": item.key, "conversation": item.conversation]
-        }
+        content.userInfo = ["app": item.app, "key": item.key, "conversation": item.conversation]
+        let code = TextMonitor.loginCode(in: item.text)
+        content.userInfo["code"] = code
+        content.categoryIdentifier = category(canReply: item.canReply, hasCode: code != nil)
         if let icon = AppStyle.iconFile(for: item.app),
             let attachment = try? UNNotificationAttachment(identifier: item.app, url: icon) {
             content.attachments = [attachment]
@@ -139,6 +215,19 @@ final class NotificationMonitor {
             try? await UNUserNotificationCenter.current().add(
                 UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
         }
+    }
+}
+
+/// Decides when to warn about the battery: once at 20%, and again only after it has been charged.
+struct BatteryWarning {
+    private var hasWarned = false
+
+    mutating func isNeeded(for info: PhoneInfo) -> Bool {
+        guard let level = info.battery else { return false }
+        if info.isCharging || level > 25 { hasWarned = false }
+        guard level <= 20, !info.isCharging, !hasWarned else { return false }
+        hasWarned = true
+        return true
     }
 }
 

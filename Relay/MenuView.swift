@@ -55,10 +55,26 @@ struct MenuView: View {
     private var phone: some View {
         VStack(alignment: .leading, spacing: 12) {
             LabeledContent("Phone") {
-                Label(connectionText, systemImage: "circle.fill")
-                    .foregroundStyle(monitor.isConnected ? .green : .secondary)
+                HStack {
+                    Label(connectionText, systemImage: "circle.fill")
+                        .foregroundStyle(monitor.isConnected ? .green : .secondary)
+                    if let info = monitor.info, let level = info.battery {
+                        Spacer()
+                        Label("\(level)%", systemImage: batterySymbol(level, isCharging: info.isCharging))
+                            .foregroundStyle(level <= 20 && !info.isCharging ? .red : .secondary)
+                            .accessibilityLabel("Battery \(level)%\(info.isCharging ? ", charging" : "")")
+                    }
+                }
             }
-            LabeledContent("Call", value: callText)
+            LabeledContent("Call") {
+                HStack {
+                    Text(callText)
+                    if let start = monitor.callStart {
+                        Text(start, style: .timer).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if let audio = monitor.audio { audioButtons(audio) }
 
             HStack {
                 TextField("Name or number", text: $number)
@@ -93,6 +109,22 @@ struct MenuView: View {
             }
 
             Divider()
+            if let info = monitor.info {
+                HStack {
+                    Button { monitor.setRinging(!info.isRinging) } label: {
+                        Label(info.isRinging ? "Stop ringing" : "Ring phone",
+                            systemImage: info.isRinging ? "bell.slash.fill" : "bell.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .help("Plays the phone's alarm sound, even on silent")
+                    Button { monitor.sendLink(NSPasteboard.general.string(forType: .string) ?? "") } label: {
+                        Label(monitor.linkWasSent ? "Link sent" : "Send link", systemImage: "link")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .help("Sends the web link you copied to the phone")
+                }
+                .disabled(monitor.isBusy)
+            }
             Menu("Notifications from…") {
                 ForEach(notifications.listedApps, id: \.self) { app in
                     Toggle(AppStyle.name(of: app), isOn: Binding(
@@ -111,6 +143,32 @@ struct MenuView: View {
             Button("Quit Relay") { NSApplication.shared.terminate(nil) }
                 .buttonStyle(.plain)
         }
+    }
+
+    private func batterySymbol(_ level: Int, isCharging: Bool) -> String {
+        if isCharging { return "battery.100percent.bolt" }
+        switch level {
+        case ..<13: return "battery.0percent"
+        case ..<38: return "battery.25percent"
+        case ..<63: return "battery.50percent"
+        case ..<88: return "battery.75percent"
+        default: return "battery.100percent"
+        }
+    }
+
+    private func audioButtons(_ audio: CallAudio) -> some View {
+        HStack {
+            Toggle(isOn: Binding(get: { audio.speaker }, set: { monitor.setSpeaker($0) })) {
+                Label("Speaker", systemImage: "speaker.wave.3.fill").frame(maxWidth: .infinity)
+            }
+            .disabled(monitor.isBusy || !audio.hasSpeaker)
+            Toggle(isOn: Binding(get: { audio.muted }, set: { monitor.setMuted($0) })) {
+                Label(audio.muted ? "Muted" : "Mute", systemImage: "mic.slash.fill").frame(maxWidth: .infinity)
+            }
+            .disabled(monitor.isBusy)
+        }
+        .toggleStyle(.button)
+        .help("Changes the sound on the phone")
     }
 
     private var contactList: some View {

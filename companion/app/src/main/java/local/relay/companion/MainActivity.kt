@@ -23,6 +23,7 @@ class MainActivity : Activity() {
     private lateinit var battery: Button
     private lateinit var calls: Button
     private lateinit var texts: Button
+    private lateinit var alerts: Button
     private lateinit var unpair: Button
 
     private val callPermissions = arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.READ_CONTACTS)
@@ -48,6 +49,7 @@ class MainActivity : Activity() {
         }
         calls = button { requestPermissions(callPermissions, 1) }
         texts = button { requestPermissions(textPermissions, 2) }
+        alerts = button { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 3) }
         unpair = button {
             AlertDialog.Builder(this)
                 .setMessage("Your Mac will disconnect. To connect again, you'll need Wireless debugging or a USB cable.")
@@ -66,7 +68,7 @@ class MainActivity : Activity() {
                 view.setPadding(padding, bars.top + padding, padding, bars.bottom + padding)
                 insets
             }
-            listOf<android.view.View>(status, access, battery, calls, texts, unpair).forEach { addView(it) }
+            listOf<android.view.View>(status, access, battery, calls, texts, alerts, unpair).forEach { addView(it) }
         })
     }
 
@@ -113,6 +115,9 @@ class MainActivity : Activity() {
         calls.isEnabled = !hasCalls
         texts.text = if (hasTexts) "Texts: on" else "4. Allow texts"
         texts.isEnabled = !hasTexts
+        val hasAlerts = Alerts.isAllowed(this)
+        alerts.text = if (hasAlerts) "Links and Ring my phone: on" else "5. Allow links and Ring my phone"
+        alerts.isEnabled = !hasAlerts
         unpair.text = "Unpair this Mac"
         unpair.isEnabled = paired
     }

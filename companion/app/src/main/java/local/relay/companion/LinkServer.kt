@@ -21,6 +21,7 @@ class LinkServer(private val listener: RelayListener) {
         var chosen = emptySet<String>()
         var lastSnapshot = ""
         var lastCalls = ""
+        var lastStatus = ""
         var lastContacts = ""
         /** Texts are only sent while the Messages tab is open on the Mac. */
         var wantsTexts = false
@@ -97,6 +98,21 @@ class LinkServer(private val listener: RelayListener) {
         runCatching { sender.execute { sendCalls(me) } }
     }
 
+    fun statusChanged() {
+        val me = client ?: return
+        runCatching { sender.execute { sendStatus(me) } }
+    }
+
+    fun openOnMac(link: String): Boolean {
+        val me = client ?: return false
+        send(me, JSONObject().put("type", "link").put("link", link))
+        return true
+    }
+
+    fun callMissed(number: String) {
+        client?.let { send(it, JSONObject().put("type", "missed").put("number", number)) }
+    }
+
     /** Syncing changes contacts many times in a row, so this waits a little. */
     fun contactsChanged() {
         if (client == null || !contactsPending.compareAndSet(false, true)) return
@@ -123,7 +139,7 @@ class LinkServer(private val listener: RelayListener) {
         val me = Client(socket)
         client?.let { old -> runCatching { old.socket.close() } }
         client = me
-        sender.execute { sendCalls(me); sendContacts(me) }
+        sender.execute { sendCalls(me); sendStatus(me); sendContacts(me) }
         try {
             while (!stopped) {
                 val message = JSONObject(readLine(input) ?: break)
@@ -143,6 +159,18 @@ class LinkServer(private val listener: RelayListener) {
                     "answer" -> confirm(me, message, attempt { CallService.answer(message.getString("call")) })
                     "decline" -> confirm(me, message, attempt { CallService.decline(message.getString("call")) })
                     "hangUp" -> confirm(me, message, attempt { CallService.hangUp(message.getString("call")) })
+                    "ring" -> confirm(me, message, attempt {
+                        if (message.getBoolean("on")) Alerts.ring(listener) else { Alerts.stopRinging(listener); null }
+                    })
+                    "link" -> confirm(me, message, attempt { Alerts.showLink(listener, message.getString("link")) })
+                    "mute" -> confirm(me, message, attempt { CallService.setMuted(message.getBoolean("on")) })
+                    "speaker" -> {
+                        val error = attempt {
+                            CallService.setSpeaker(message.getBoolean("on")) { confirm(me, message, it) }
+                            null
+                        }
+                        if (error != null) confirm(me, message, error)
+                    }
                     "texts" -> sender.execute { me.wantsTexts = message.getBoolean("open"); sendTexts(me) }
                     "sendText" -> {
                         val error = attempt {
@@ -182,6 +210,13 @@ class LinkServer(private val listener: RelayListener) {
         runCatching {
             val text = listener.calls().toString()
             if (text != me.lastCalls) { write(me, text); me.lastCalls = text }
+        }.onFailure { runCatching { me.socket.close() } }
+    }
+
+    private fun sendStatus(me: Client) {
+        runCatching {
+            val text = listener.status().toString()
+            if (text != me.lastStatus) { write(me, text); me.lastStatus = text }
         }.onFailure { runCatching { me.socket.close() } }
     }
 

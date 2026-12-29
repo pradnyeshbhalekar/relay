@@ -15,11 +15,21 @@ Everything here passes with a simulated phone but hasn't been tried for real. Ti
 - [ ] Instagram: clear the notification on the phone, then reply on the Mac. It says why it wasn't sent
 - [ ] Messages tab: recent texts show with the right names and times, including RCS chats
 - [ ] Messages tab: **Copy code** copies the right login code
+- [ ] A notification cleared on the phone also disappears from the Mac
+- [ ] A login code notification has **Copy code**, and it copies the right code
 - [ ] A new login code shows in full in the Mac notification, not hidden by Android
+- [ ] Phone: tap button 5, **Allow links and Ring my phone**
+- [ ] The battery level matches the phone, and shows a bolt while charging
+- [ ] **Ring phone** works, then again with the phone on silent, on Do Not Disturb, and locked
+- [ ] Ringing stops from the phone's notification, and from **Stop ringing** on the Mac
+- [ ] Phone browser: Share > **Open on Mac** opens the page on the Mac
+- [ ] Copy a link on the Mac, click **Send link**, and tap the notification on the phone
+- [ ] Relay works with the Mac on the phone's hotspot
 - [ ] Turn the phone's Wi-Fi off and on. Relay reconnects by itself
 - [ ] Restart the phone and unlock it. Relay reconnects by itself
 - [ ] Put the Mac to sleep and wake it. Relay reconnects by itself
 - [ ] Leave the phone locked for an hour, then check that a notification still arrives quickly
+- [ ] Open Relay while another copy is running: the older one closes
 - [ ] Move Relay to Applications, turn on **Open at login**, then restart the Mac
 
 ## Needs another person
@@ -30,6 +40,11 @@ Everything here passes with a simulated phone but hasn't been tried for real. Ti
 - [ ] Incoming call: the Mac rings right away with the right name
 - [ ] Accept, then Hang up
 - [ ] Decline
+- [ ] On a call: the timer matches the phone
+- [ ] On a call: **Speaker** switches the phone to speaker, and back
+- [ ] On a call: **Mute** stops the other person hearing you, and back
+- [ ] Speaker with Bluetooth headphones connected: turning it off goes back to the headphones
+- [ ] Let a call ring out: **Missed call** appears with the right name. Declining doesn't show it
 - [ ] Repeat Accept and Decline with the phone locked
 - [ ] The caller gives up: the window closes and the ringtone stops
 - [ ] Dial: shows Calling…, then On a call, then Hang up
@@ -41,4 +56,4 @@ Everything here passes with a simulated phone but hasn't been tried for real. Ti
 
 ## Backup through adb
 - [ ] Unpair on the phone and turn on Wireless debugging. Calls and notifications still work
-- [ ] USB and Wireless debugging on together: Relay doesn't say "Too many devices"
+- [ ] Phone listed twice by adb, or USB and Wireless debugging on together: Relay doesn't say "Too many devices"

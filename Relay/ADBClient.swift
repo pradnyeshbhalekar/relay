@@ -47,6 +47,9 @@ enum ADBError: String, Error {
     case noService
     case textNotSent
     case textUnconfirmed
+    case audioNotChanged
+    case notAWebLink
+    case alertsNotAllowed
     case commandFailed
 
     var message: String {
@@ -95,6 +98,12 @@ enum ADBError: String, Error {
             "The text wasn't sent, or only part of it was. Check the chat on the phone."
         case .textUnconfirmed:
             "The phone didn't confirm the text. Check the chat there before trying again."
+        case .audioNotChanged:
+            "The phone couldn't switch the sound. Use the phone's call screen."
+        case .notAWebLink:
+            "Copy a web link first. It should start with https:// or http://."
+        case .alertsNotAllowed:
+            "Open Relay on the phone and tap Allow links and Ring my phone."
         case .commandFailed:
             "The phone didn't accept that command. Check its screen and try again."
         }
@@ -184,6 +193,14 @@ struct ADBClient: Sendable {
         case "unauthorized", "authorizing": throw ADBError.unauthorized
         default: throw ADBError.offline
         }
+    }
+
+    /// Empty if any device can't answer, because it could be a different phone.
+    static func allReady(_ output: String) -> [String] {
+        let devices = output.split(whereSeparator: \.isNewline)
+            .map { $0.split(separator: "\t") }
+            .filter { $0.count >= 2 }
+        return devices.allSatisfy { $0[1] == "device" } ? devices.map { String($0[0]) } : []
     }
 
     /// Over Wi-Fi, SERIAL is listed as `adb-SERIAL-abc123._adb-tls-connect._tcp`.
@@ -297,7 +314,26 @@ struct ADBClient: Sendable {
     func connectedDevice() async throws -> String {
         let result = try await run(["devices"])
         guard result.status == 0 else { throw ADBError.commandFailed }
-        return try Self.parseDevice(result.output)
+        do {
+            return try Self.parseDevice(result.output)
+        } catch ADBError.multipleDevices {
+            return try await onlyPhone(in: Self.allReady(result.output))
+        }
+    }
+
+    /// One phone can be listed under its serial and its Wi-Fi address, so ask each one who it is.
+    private func onlyPhone(in devices: [String]) async throws -> String {
+        var serials = Set<String>()
+        for device in devices {
+            let serial = try await shell("getprop ro.serialno", on: device)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            // Without an answer they could be different phones, and a call must not use the wrong one.
+            guard !serial.isEmpty else { throw ADBError.multipleDevices }
+            serials.insert(serial)
+        }
+        guard serials.count == 1, let first = devices.first else { throw ADBError.multipleDevices }
+        // Prefer the cable.
+        return devices.first { !$0.contains("._adb-tls") && !$0.contains(":") } ?? first
     }
 
     private func status(on device: String) async throws -> PhoneStatus {
