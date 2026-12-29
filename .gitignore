@@ -1,3 +1,7 @@
 build/
 xcuserdata/
 .DS_Store
+companion/.gradle/
+companion/.kotlin/
+companion/app/build/
+companion/local.properties

@@ -1,0 +1,223 @@
+package local.relay.companion
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.KeyguardManager
+import android.app.Notification
+import android.app.PendingIntent
+import android.app.RemoteInput
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.database.ContentObserver
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.ContactsContract
+import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import android.telecom.TelecomManager
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+
+/** Android keeps this running while notification access is on. Nothing here is saved or logged. */
+class RelayListener : NotificationListenerService() {
+    companion object {
+        @Volatile var current: RelayListener? = null
+            private set
+    }
+
+    @Volatile private var server: LinkServer? = null
+    private var isWatchingContacts = false
+    private var isWatchingTexts = false
+
+    private val contactsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) { server?.contactsChanged() }
+    }
+
+    private val textsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) { server?.textsChanged() }
+    }
+
+    override fun onListenerConnected() {
+        current = this
+        startWatching()
+        restartServer()
+    }
+
+    override fun onListenerDisconnected() = shutDown()
+
+    override fun onDestroy() {
+        shutDown()
+        super.onDestroy()
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification) { server?.notificationsChanged() }
+    override fun onNotificationRemoved(sbn: StatusBarNotification) { server?.notificationsChanged() }
+
+    val isMacConnected get() = server?.isMacConnected == true
+
+    @Synchronized
+    fun restartServer() {
+        server?.stop()
+        server = if (Pairing.isPaired(this)) LinkServer(this).also { it.start() } else null
+    }
+
+    @Synchronized
+    private fun shutDown() {
+        server?.stop()
+        server = null
+        if (isWatchingContacts) contentResolver.unregisterContentObserver(contactsObserver)
+        isWatchingContacts = false
+        if (isWatchingTexts) contentResolver.unregisterContentObserver(textsObserver)
+        isWatchingTexts = false
+        if (current === this) current = null
+    }
+
+    /** Lists every app with a notification, but only includes text from the chosen ones. */
+    fun snapshot(chosen: Set<String>): JSONObject {
+        val active = activeNotifications.orEmpty().filter { it.packageName != packageName }
+        val ranking = Ranking()
+        val rankings = currentRanking
+        val items = JSONArray()
+        for (sbn in active) {
+            if (sbn.packageName !in chosen) continue
+            val notification = sbn.notification
+            val extras = notification.extras
+            val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().trim()
+            val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty().trim()
+            val skipped = Notification.FLAG_ONGOING_EVENT or Notification.FLAG_GROUP_SUMMARY or
+                Notification.FLAG_FOREGROUND_SERVICE
+            val alerts = rankings.getRanking(sbn.key, ranking) &&
+                ranking.importance >= android.app.NotificationManager.IMPORTANCE_DEFAULT &&
+                ranking.matchesInterruptionFilter()
+            items.put(JSONObject()
+                .put("app", sbn.packageName)
+                .put("key", sbn.key)
+                .put("conversation", notification.shortcutId.orEmpty())
+                .put("title", title)
+                .put("text", text)
+                .put("when", notification.`when`.toString())
+                .put("canReply", replyAction(notification) != null)
+                .put("show", alerts && notification.flags and skipped == 0 && !isOwnMessage(extras)))
+        }
+        return JSONObject()
+            .put("type", "snapshot")
+            .put("apps", JSONArray(active.map { it.packageName }.distinct().sorted()))
+            .put("items", items)
+    }
+
+    /** After a reply, apps repost the chat with your own message last. That isn't news. */
+    private fun isOwnMessage(extras: Bundle): Boolean {
+        val bundles = extras.getParcelableArray(Notification.EXTRA_MESSAGES, android.os.Parcelable::class.java)
+            ?: return false
+        val last = Notification.MessagingStyle.Message.getMessagesFromBundleArray(bundles)
+            .maxByOrNull { it.timestamp } ?: return false
+        return last.senderPerson == null
+    }
+
+    private fun replyAction(notification: Notification): Notification.Action? =
+        notification.actions?.firstOrNull { action ->
+            action.remoteInputs?.any { it.allowFreeFormInput } == true
+        }
+
+    /** Returns null if the reply was handed to the app, or the reason it wasn't. */
+    fun reply(key: String, conversation: String, text: String): String? {
+        val sbn = activeNotifications.orEmpty().firstOrNull { it.key == key }
+            ?: return "That notification is no longer on the phone."
+        // Never risk sending to a different chat that reuses the same notification.
+        if (sbn.notification.shortcutId.orEmpty() != conversation) return "That notification has changed."
+        val action = replyAction(sbn.notification) ?: return "This app doesn't allow a reply here."
+        if (action.isAuthenticationRequired && getSystemService(KeyguardManager::class.java).isDeviceLocked) {
+            return "Unlock the phone to reply here."
+        }
+        val inputs = action.remoteInputs
+        val results = Bundle()
+        inputs.filter { it.allowFreeFormInput }.forEach { results.putCharSequence(it.resultKey, text) }
+        val intent = Intent().addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+        RemoteInput.addResultsToIntent(inputs, intent, results)
+        RemoteInput.setResultsSource(intent, RemoteInput.SOURCE_FREE_FORM_INPUT)
+        return try {
+            action.actionIntent.send(this, 0, intent)
+            null
+        } catch (_: PendingIntent.CanceledException) {
+            "The app no longer accepts a reply here."
+        }
+    }
+
+    // Calls and contacts
+
+    fun callsChanged() { server?.callsChanged() }
+
+    /** Called after calls, contacts or texts were allowed on the setup screen. */
+    fun permissionsChanged() {
+        startWatching()
+        server?.callsChanged()
+        server?.contactsChanged()
+        server?.textsChanged()
+    }
+
+    @Synchronized
+    private fun startWatching() {
+        if (!isWatchingContacts && isAllowed(Manifest.permission.READ_CONTACTS)) {
+            contentResolver.registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, contactsObserver)
+            isWatchingContacts = true
+        }
+        if (!isWatchingTexts && Texts.canRead(this)) {
+            contentResolver.registerContentObserver(Texts.CHANGES, true, textsObserver)
+            isWatchingTexts = true
+        }
+    }
+
+    private fun isAllowed(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    fun calls(): JSONObject = JSONObject()
+        .put("type", "calls")
+        .put("allowed", getSystemService(TelecomManager::class.java).hasManageOngoingCallsPermission())
+        .put("calls", CallService.list())
+
+    fun contacts(): JSONObject {
+        val people = JSONArray()
+        val message = JSONObject().put("type", "contacts").put("people", people)
+        if (!isAllowed(Manifest.permission.READ_CONTACTS)) return message.put("allowed", false)
+        val columns = arrayOf(Phone.DISPLAY_NAME_PRIMARY, Phone.NUMBER, Phone.STARRED)
+        contentResolver.query(Phone.CONTENT_URI, columns, null, null, null)?.use { rows ->
+            while (rows.moveToNext()) {
+                val number = rows.getString(1) ?: continue
+                people.put(JSONObject().put("name", rows.getString(0) ?: number)
+                    .put("number", number).put("favorite", rows.getInt(2) == 1))
+            }
+        }
+        return message.put("allowed", true)
+    }
+
+    /** Returns null if Android accepted the call, or the name of the error to show on the Mac. */
+    @SuppressLint("MissingPermission")
+    fun dial(number: String): String? {
+        if (!Regex("\\+?[0-9]{3,20}").matches(number)) return "invalidNumber"
+        if (!isAllowed(Manifest.permission.CALL_PHONE)) return "callsNotAllowed"
+        if (CallService.list().length() > 0) return "alreadyOnCall"
+        getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", number, null), Bundle())
+        return null
+    }
+
+    fun appInfo(app: String): JSONObject? = try {
+        val info = packageManager.getApplicationInfo(app, 0)
+        val bitmap = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
+        packageManager.getApplicationIcon(info).apply {
+            setBounds(0, 0, 128, 128)
+            draw(Canvas(bitmap))
+        }
+        val png = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        JSONObject().put("type", "app").put("app", app)
+            .put("name", packageManager.getApplicationLabel(info).toString())
+            .put("icon", Base64.encodeToString(png.toByteArray(), Base64.NO_WRAP))
+    } catch (_: Exception) {
+        null
+    }
+}

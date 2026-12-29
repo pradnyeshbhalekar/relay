@@ -21,10 +21,27 @@ final class PhoneMonitor {
     @ObservationIgnored var onRinging: () -> Void = {}
     @ObservationIgnored var onRingingEnded: () -> Void = {}
     @ObservationIgnored private let adb = ADBClient()
+    @ObservationIgnored private let companion: Companion?
     @ObservationIgnored private var latestCheck = 0
     @ObservationIgnored private var clearResult: Task<Void, Never>?
     @ObservationIgnored private var polling: Task<Void, Never>?
     @ObservationIgnored private var activity: (any NSObjectProtocol)?
+
+    /// Everything goes through the companion app when it can control calls. adb is the backup.
+    init(companion: Companion? = nil) {
+        self.companion = companion
+        companion?.onCalls = { [weak self] in
+            guard let self, polling != nil else { return }
+            Task { await self.refresh() }
+        }
+        companion?.onContacts = { [weak self] in
+            self?.contacts = $0
+            self?.contactsError = nil
+        }
+    }
+
+    /// adb can't choose which call to end, but the companion app can.
+    var canDecline: Bool { !isSecondCall || companion?.calls != nil }
 
     /// The caller's contact name, or their number if they aren't in contacts.
     var caller: String? {
@@ -46,30 +63,57 @@ final class PhoneMonitor {
         }
     }
 
-    func dial(_ number: String) { perform { try await $0.dial(number) } }
-    func answer() { perform { try await $0.answer() } }
+    func dial(_ number: String) {
+        perform({ try await $0.dial(number) }, adb: { try await $0.dial(number) })
+    }
+
+    func answer() {
+        perform({ try await $0.answer() }, adb: { try await $0.answer() })
+    }
+
+    /// Declines the ringing call, and leaves any other call alone.
+    func decline() {
+        guard canDecline else { return actionError = .secondCallRinging }
+        perform({ try await $0.decline() }, adb: { try await $0.hangUp() })
+    }
+
     func hangUp() {
         guard !isSecondCall else { return actionError = .secondCallRinging }
-        perform { try await $0.hangUp() }
+        perform({ try await $0.hangUp() }, adb: { try await $0.hangUp() })
     }
 
     /// Contacts stay in memory only, and are read again each time the phone reconnects.
     func loadContacts() {
         guard !isLoadingContacts else { return }
+        if let companion, companion.hasContacts { return companion.reloadContacts() }
         isLoadingContacts = true
         contactsError = nil
         Task {
-            do { contacts = try await adb.contacts() } catch { contactsError = Self.adbError(error) }
+            do {
+                contacts = try await adb.contacts()
+            } catch where companion?.hasContacts != true {
+                contactsError = companion?.calls == nil ? Self.adbError(error) : .contactsNotAllowed
+            } catch {}
             isLoadingContacts = false
         }
     }
 
-    private func perform(_ action: @escaping @Sendable (ADBClient) async throws -> Void) {
+    /// Uses one route only, so a call can never be placed twice.
+    private func perform(
+        _ action: @escaping @MainActor (Companion) async throws -> Void,
+        adb backup: @escaping @Sendable (ADBClient) async throws -> Void
+    ) {
         guard !isBusy else { return }
         isBusy = true
         actionError = nil
         Task {
-            do { try await action(adb) } catch { actionError = Self.adbError(error) }
+            do {
+                if let companion, companion.calls != nil {
+                    try await action(companion)
+                } else {
+                    try await backup(adb)
+                }
+            } catch { actionError = Self.adbError(error) }
             await refresh()
             isBusy = false
         }
@@ -79,7 +123,11 @@ final class PhoneMonitor {
         latestCheck += 1
         let check = latestCheck
         let result: Result<PhoneStatus, ADBError>
-        do { result = .success(try await adb.status()) } catch { result = .failure(Self.adbError(error)) }
+        if let calls = companion?.calls {
+            result = .success(PhoneStatus(calls: calls))
+        } else {
+            do { result = .success(try await adb.status()) } catch { result = .failure(statusError(error)) }
+        }
         // A newer check has started, so this answer may be out of date.
         guard check == latestCheck else { return }
 
@@ -94,7 +142,8 @@ final class PhoneMonitor {
                 && (status.isSecondCall || previous == .onCall || isSecondCall)
             switch callState {
             case .ringing: incomingNumber = status.incomingNumber
-            case .onCall: break  // Keep showing who called after answering.
+            // adb only knows the number while it rings, so keep showing who called.
+            case .onCall: incomingNumber = status.incomingNumber ?? incomingNumber
             case .idle, .calling, .unknown: incomingNumber = nil
             }
         case .failure(let error):
@@ -123,6 +172,13 @@ final class PhoneMonitor {
         } else if previous == .ringing {
             onRingingEnded()
         }
+    }
+
+    /// Once paired, Wi-Fi is the way back, not adb.
+    private func statusError(_ error: any Error) -> ADBError {
+        let error = Self.adbError(error)
+        let isPaired = companion.map { $0.state != .notPaired } ?? false
+        return isPaired && (error == .disconnected || error == .adbMissing) ? .phoneNotFound : error
     }
 
     private static func adbError(_ error: any Error) -> ADBError {

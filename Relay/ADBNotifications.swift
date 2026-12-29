@@ -10,6 +10,9 @@ struct PhoneNotification: Equatable, Sendable {
     var flags = ""
     var importance = ""
     var isSilenced = false
+    /// Only the companion app fills these in, because adb can't reply.
+    var conversation = ""
+    var canReply = false
 
     /// Skips silent, ongoing and group summary notifications, and any that Do Not Disturb holds back.
     var isWorthShowing: Bool {

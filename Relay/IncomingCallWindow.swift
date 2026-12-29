@@ -105,11 +105,11 @@ private struct IncomingCallView: View {
             .frame(height: 56)
 
             HStack(spacing: 10) {
-                if monitor.isSecondCall {
-                    // Declining could end the current call, so this only hides the window.
-                    callButton("Ignore", "bell.slash.fill", .gray, action: dismiss)
+                if monitor.canDecline {
+                    callButton("Decline", "phone.down.fill", .red) { monitor.decline() }
                 } else {
-                    callButton("Decline", "phone.down.fill", .red) { monitor.hangUp() }
+                    // With adb, declining could end the current call, so this only hides the window.
+                    callButton("Ignore", "bell.slash.fill", .gray, action: dismiss)
                 }
                 callButton("Accept", "phone.fill", .green) { monitor.answer() }
             }

@@ -11,6 +11,7 @@ final class NotificationMonitor {
     private(set) var isAllowed = true
 
     @ObservationIgnored var onNew: @MainActor (PhoneNotification) -> Void = NotificationMonitor.showOnMac
+    @ObservationIgnored let companion: Companion
     @ObservationIgnored private let adb = ADBClient()
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var polling: Task<Void, Never>?
@@ -22,9 +23,13 @@ final class NotificationMonitor {
         "android", "com.android.systemui", "com.google.android.dialer",
     ]
 
-    init(defaults: UserDefaults = .standard) {
+    init(companion: Companion, defaults: UserDefaults = .standard) {
+        self.companion = companion
         self.defaults = defaults
         chosenApps = Set(defaults.stringArray(forKey: Self.savedKey) ?? AppStyle.startingApps)
+        companion.chosenApps = chosenApps
+        companion.onSnapshot = { [weak self] in self?.take($0) }
+        companion.onApp = { AppStyle.learn($0, name: $1, icon: $2) }
     }
 
     /// Apps to list in the menu, by name.
@@ -38,6 +43,7 @@ final class NotificationMonitor {
         // Starts fresh, so turning an app on doesn't show its old notifications.
         seen[app] = nil
         defaults.set(chosenApps.sorted(), forKey: Self.savedKey)
+        companion.chosenApps = chosenApps
     }
 
     func start(every interval: Duration = .seconds(5)) {
@@ -62,12 +68,19 @@ final class NotificationMonitor {
     }
 
     private func check() async {
+        // The companion app sends changes by itself, so adb is only the backup.
+        guard companion.state != .connected else { return }
         let asked = chosenApps
         // While the phone is disconnected there's nothing to do; the menu already says so.
-        guard let snapshot = try? await adb.notifications(from: asked) else { return }
+        guard let snapshot = try? await adb.notifications(from: asked), companion.state != .connected
+        else { return }
+        take(snapshot, for: asked)
+    }
+
+    private func take(_ snapshot: NotificationSnapshot, for asked: Set<String>? = nil) {
         if snapshot.apps != knownApps { knownApps.formUnion(snapshot.apps) }
 
-        for app in asked where chosenApps.contains(app) {
+        for app in asked ?? chosenApps where chosenApps.contains(app) {
             let current = snapshot.notifications.filter { $0.app == app && $0.isWorthShowing }
             let before = seen[app]
             // Apps often repost old notifications, so the content decides what's new.
@@ -78,7 +91,33 @@ final class NotificationMonitor {
     }
 
     private static func signature(_ item: PhoneNotification) -> String {
-        [item.key, item.when, item.title, item.text].joined(separator: "\u{0}")
+        // adb lists two times as "a/b". Without the key, both sources give the same result.
+        [String(item.when.prefix { $0 != "/" }), item.title, item.text].joined(separator: "\u{0}")
+    }
+
+    // MARK: Replies
+
+    static let replyCategory = "reply"
+
+    static func addReplyButton() {
+        let reply = UNTextInputNotificationAction(
+            identifier: "reply", title: "Reply", options: [],
+            textInputButtonTitle: "Send", textInputPlaceholder: "Message")
+        UNUserNotificationCenter.current().setNotificationCategories([
+            UNNotificationCategory(identifier: replyCategory, actions: [reply], intentIdentifiers: [])
+        ])
+    }
+
+    func reply(_ text: String, key: String, conversation: String, app: String, person: String) async {
+        guard let problem = await companion.reply(text, key: key, conversation: conversation) else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "\(app) reply not sent"
+        content.subtitle = person
+        // Includes the text so it isn't lost.
+        content.body = "\(problem)\nYour reply: \(text)"
+        content.sound = .default
+        try? await UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 
     private static func showOnMac(_ item: PhoneNotification) {
@@ -88,6 +127,10 @@ final class NotificationMonitor {
         content.body = item.text
         content.sound = .default
         content.threadIdentifier = item.app
+        if item.canReply {
+            content.categoryIdentifier = replyCategory
+            content.userInfo = ["key": item.key, "conversation": item.conversation]
+        }
         if let icon = AppStyle.iconFile(for: item.app),
             let attachment = try? UNNotificationAttachment(identifier: item.app, url: icon) {
             content.attachments = [attachment]
@@ -99,7 +142,7 @@ final class NotificationMonitor {
     }
 }
 
-/// Names and simple icons, because adb can't provide the real ones.
+/// App names and icons. The companion app sends the real ones; with only adb, these are stand-ins.
 @MainActor
 enum AppStyle {
     static let startingApps = [
@@ -116,7 +159,14 @@ enum AppStyle {
         "com.ubercab": ("Uber", "car.fill", .black),
     ]
 
+    private static var learned: [String: (name: String, icon: Data?)] = [:]
+
+    static func learn(_ app: String, name: String, icon: Data?) {
+        learned[app] = (name, icon)
+    }
+
     static func name(of app: String) -> String {
+        if let name = learned[app]?.name { return name }
         if let name = known[app]?.name { return name }
         // com.application.zomato becomes Zomato.
         let generic: Set = ["com", "org", "net", "in", "co", "android", "app", "apps", "mobile", "mobileapp", "google", "application"]
@@ -124,8 +174,18 @@ enum AppStyle {
         return (parts.first { !generic.contains($0) } ?? app).capitalized
     }
 
-    /// Draws the icon as a file, which macOS takes over when the notification is shown.
+    static func image(for app: String) -> NSImage? {
+        (learned[app]?.icon ?? drawIcon(for: app)).flatMap(NSImage.init(data:))
+    }
+
+    /// Saves the icon as a file, which macOS takes over when the notification is shown.
     static func iconFile(for app: String) -> URL? {
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).png")
+        guard let png = learned[app]?.icon ?? drawIcon(for: app) else { return nil }
+        return (try? png.write(to: file)) == nil ? nil : file
+    }
+
+    private static func drawIcon(for app: String) -> Data? {
         let style = known[app]
         let size = NSSize(width: 128, height: 128)
         let configuration = NSImage.SymbolConfiguration(pointSize: 64, weight: .semibold)
@@ -142,10 +202,7 @@ enum AppStyle {
             }
             return true
         }
-        guard let tiff = image.tiffRepresentation,
-            let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
-        else { return nil }
-        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).png")
-        return (try? png.write(to: file)) == nil ? nil : file
+        return image.tiffRepresentation
+            .flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])
     }
 }

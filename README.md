@@ -1,6 +1,7 @@
 # Relay
 
-A Mac menu bar app that dials, answers and hangs up calls on a Pixel over USB or Wi-Fi, using adb.
+A Mac menu bar app that dials, answers and hangs up calls on a Pixel over Wi-Fi.
+It uses a small companion app on the phone, with adb for setup and as a backup.
 Call audio stays on the phone.
 
 ## What you need
@@ -31,21 +32,50 @@ Or build it in Terminal from this folder:
 To keep it, quit Relay, then drag `Relay.app` from `build/Build/Products/Release` to Applications.
 Then turn on **Open at login** in Relay's menu, so it can ring after a restart.
 
+## Set up the companion app
+
+With the app in the `companion` folder, calls, contacts, texts, notifications and replies work without adb or Wireless debugging. Build it with JDK 17 and install it while the phone is connected through adb:
+
+    cd companion
+    ./gradlew :app:assembleRelease
+    adb install -r app/build/outputs/apk/release/app-release.apk
+
+1. On the phone, open **Relay**, tap buttons 1 to 4: notification access, running in background, calls and contacts, and texts.
+2. On the Mac, click **Pair phone** in Relay's menu while adb is still connected. Allow local network access if macOS asks.
+3. When **Phone app** says **Ready**, you can turn off Wireless debugging.
+
+To reply, hover over a notification, click **Reply**, type and press **Send**.
+
+- The phone and Mac must be on the same Wi-Fi. The link is encrypted, and only the paired Mac can use it.
+- You can only reply while the notification is still on the phone, and only if its app offers Reply.
+- Relay knows when the phone has handed a reply to the app, not whether it was delivered.
+- Pairing also allows "manage ongoing calls" for the companion app, because Android has no switch for it. To undo it, run `adb shell appops set local.relay.companion MANAGE_ONGOING_CALLS default` or uninstall the app.
+- If the companion app isn't connected, Relay uses adb when it's available.
+
+## Texts
+
+- The **Messages** tab shows your latest 50 texts by conversation, including RCS chats. It needs the companion app.
+- Click **Text** next to Dial to text a number or contact.
+- Texts you send always go as SMS from the phone's number, even in RCS chats, and your carrier may charge for them.
+- Relay says a text was sent once the mobile network accepts it, not when it's delivered.
+- Reading a text on the Mac doesn't mark it as read on the phone. Group chats can only be read.
+- **Copy code** appears under texts with a login code. Android may hold back some specially formatted codes for three hours.
+
 ## Good to know
 
 - Numbers can have 3 to 20 digits and an optional `+` at the start. Spaces and dashes are rejected.
 - Type a name or number to search the phone's contacts. Clicking one fills in its number; press Dial to call.
-- Contacts are read when the phone connects. Click the reload button after changing one on the phone.
+- Contacts are read when the phone connects, and the companion app sends changes by itself. With adb, click the reload button after changing one.
 - When the phone rings, a call window appears with Accept and Decline, and the Mac plays Apple's Reflection ringtone.
 - The window shows the caller's contact name, or their number if they aren't in contacts. Hidden numbers show as "Unknown caller".
 - The X on the call window silences the Mac and hides the window. The phone keeps ringing.
-- If a second call comes in while you're on one, the window stays silent and offers Ignore instead of Decline, because adb can't choose which call to end. Use the phone to decline it.
+- If a second call comes in while you're on one, the window stays silent. Decline ends only the second call. With adb it offers Ignore instead, because adb can't choose which call to end.
 - The call window appears even when a Focus such as Do Not Disturb is on.
 - Hang up also declines a call that is ringing.
-- The call status is checked about every 1.5 seconds, so it can lag slightly.
+- The companion app reports calls right away. With adb, the status is checked about every 1.5 seconds.
 - A call you dialed shows "Calling…" until it's picked up. If it never is, Relay shows "Not answered" for 10 seconds.
 - If the other person declines, the phone may keep the call open while the network plays a message. Relay shows "Calling…" until the phone ends it, or you can click Hang up.
-- New notifications from Instagram, WhatsApp and Google Messages appear on the Mac within about 5 seconds. Choose apps under **Notifications from…** in the menu.
+- New notifications from Instagram, WhatsApp and Google Messages appear on the Mac right away, or within about 5 seconds with adb. Choose apps under **Notifications from…** in the menu.
 - Silent, ongoing and summary notifications are skipped, and so is anything the phone's Do Not Disturb holds back.
 - Notification text, including login codes, stays in the Mac's Notification Center until you clear it.
 - Relay doesn't save or log phone numbers, contacts or messages. The phone keeps its own call history as usual.
@@ -55,6 +85,10 @@ Then turn on **Open at login** in Relay's menu, so it can ring after a restart.
 - `Relay/ADBClient.swift`: all adb commands, number checks and error messages
 - `Relay/ADBNotifications.swift`: reads app notifications from the phone
 - `Relay/NotificationMonitor.swift`: finds new notifications and shows them on the Mac
+- `Relay/Companion.swift`: pairing and the encrypted link to the companion app
+- `Relay/TextMonitor.swift` and `Relay/MessagesView.swift`: the Messages tab
+- `TESTING.md`: what still needs testing on a real phone
+- `companion/`: the Android companion app
 - `Relay/PhoneMonitor.swift`: regular status checks and button actions
 - `Relay/MenuView.swift`: the menu
 - `Relay/RelayApp.swift`: app startup and menu bar icon

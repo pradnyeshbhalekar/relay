@@ -1,0 +1,44 @@
+# To test on the real phone
+
+Everything here passes with a simulated phone but hasn't been tried for real. Tick items off as they pass.
+
+## Set up first
+- [x] Phone: open Relay and turn on buttons 1 to 4
+- [x] Mac: quit Relay and open the newest build
+- [x] Mac: with Wireless debugging still on, click **Pair phone** and wait for **Ready**
+- [ ] Turn Wireless debugging off and unplug the cable. Relay still says **Connected**
+
+## Can be tested alone
+- [ ] Instagram: a new message shows on the Mac with the real Instagram icon
+- [x] Instagram: Reply from the notification, and it arrives in the right chat
+- [ ] Instagram: your own reply doesn't come back as a new notification
+- [ ] Instagram: clear the notification on the phone, then reply on the Mac. It says why it wasn't sent
+- [ ] Messages tab: recent texts show with the right names and times, including RCS chats
+- [ ] Messages tab: **Copy code** copies the right login code
+- [ ] A new login code shows in full in the Mac notification, not hidden by Android
+- [ ] Turn the phone's Wi-Fi off and on. Relay reconnects by itself
+- [ ] Restart the phone and unlock it. Relay reconnects by itself
+- [ ] Put the Mac to sleep and wake it. Relay reconnects by itself
+- [ ] Leave the phone locked for an hour, then check that a notification still arrives quickly
+- [ ] Move Relay to Applications, turn on **Open at login**, then restart the Mac
+
+## Needs another person
+- [ ] WhatsApp: reply from a notification, and it arrives in the right chat
+- [ ] Google Messages: reply from a notification
+- [ ] Text someone from the Messages tab. It arrives once, and the chat updates
+- [ ] Text someone using **Text** next to **Dial**
+- [ ] Incoming call: the Mac rings right away with the right name
+- [ ] Accept, then Hang up
+- [ ] Decline
+- [ ] Repeat Accept and Decline with the phone locked
+- [ ] The caller gives up: the window closes and the ringtone stops
+- [ ] Dial: shows Calling…, then On a call, then Hang up
+- [ ] Dial and let it ring out: shows Not answered
+
+## Needs two other people
+- [ ] Second call while on a call: the Mac stays silent, and Decline ends only the second call
+- [ ] Second call: Accept puts the first one on hold
+
+## Backup through adb
+- [ ] Unpair on the phone and turn on Wireless debugging. Calls and notifications still work
+- [ ] USB and Wireless debugging on together: Relay doesn't say "Too many devices"

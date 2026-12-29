@@ -23,7 +23,8 @@ struct Contact: Identifiable, Hashable, Sendable {
     var id: String { name + "\n" + number }
 }
 
-enum ADBError: Error, Equatable {
+/// The companion app reports its errors by these names too.
+enum ADBError: String, Error {
     case adbMissing
     case disconnected
     case unauthorized
@@ -36,6 +37,16 @@ enum ADBError: Error, Equatable {
     case secondCallRinging
     case timedOut
     case contactsUnavailable
+    case companionMissing
+    case phoneNotFound
+    case callsNotAllowed
+    case contactsNotAllowed
+    case textsNotAllowed
+    case textsUnavailable
+    case textTooLong
+    case noService
+    case textNotSent
+    case textUnconfirmed
     case commandFailed
 
     var message: String {
@@ -64,6 +75,26 @@ enum ADBError: Error, Equatable {
             "The phone took too long to respond. Check its screen before trying again."
         case .contactsUnavailable:
             "Couldn't read contacts from the phone. Unlock it, then click the reload button."
+        case .companionMissing:
+            "The Relay app isn't installed on the phone."
+        case .phoneNotFound:
+            "Phone not found. Make sure it's on the same Wi-Fi as this Mac."
+        case .callsNotAllowed:
+            "Open Relay on the phone and tap Allow calls and contacts."
+        case .contactsNotAllowed:
+            "To see contacts, open Relay on the phone and tap Allow calls and contacts."
+        case .textsNotAllowed:
+            "To use texts, open Relay on the phone and tap Allow texts."
+        case .textsUnavailable:
+            "Couldn't read texts from the phone. Click the reload button to try again."
+        case .textTooLong:
+            "Not sent. A text can have up to 1,000 characters."
+        case .noService:
+            "Not sent. The phone has no mobile signal."
+        case .textNotSent:
+            "The text wasn't sent, or only part of it was. Check the chat on the phone."
+        case .textUnconfirmed:
+            "The phone didn't confirm the text. Check the chat there before trying again."
         case .commandFailed:
             "The phone didn't accept that command. Check its screen and try again."
         }
@@ -208,16 +239,22 @@ struct ADBClient: Sendable {
         return nil
     }
 
+    /// True even if only one of the numbers has a country code.
+    static func isSameNumber(_ first: String, _ second: String) -> Bool {
+        func digits(_ text: String) -> Substring { Substring(tidyNumber(text)).drop { $0 == "+" || $0 == "0" } }
+        let a = digits(first), b = digits(second)
+        return min(a.count, b.count) >= 8 && (a.hasSuffix(b) || b.hasSuffix(a))
+    }
+
+    /// Removes spaces, dashes and brackets, but keeps anything that makes a number unusable.
+    static func tidyNumber(_ number: String) -> String {
+        number.filter { $0 == "+" || $0.isNumber || $0.isLetter || "*#,;".contains($0) }
+    }
+
     /// Finds the contact's name even if only one of the numbers has a country code.
     static func contactName(for number: String, in contacts: [Contact]) -> String? {
         if let exact = contacts.first(where: { $0.number == number }) { return exact.name }
-        func digits(_ text: String) -> Substring { text.drop { $0 == "+" || $0 == "0" } }
-        let target = digits(number)
-        let names = Set(contacts.filter {
-            let other = digits($0.number)
-            return min(target.count, other.count) >= 8
-                && (target.hasSuffix(other) || other.hasSuffix(target))
-        }.map(\.name))
+        let names = Set(contacts.filter { isSameNumber($0.number, number) }.map(\.name))
         // If different people match, the number is safer than a wrong name.
         return names.count == 1 ? names.first : nil
     }
@@ -225,8 +262,7 @@ struct ADBClient: Sendable {
     /// Reads lines like `Row: 0 data1=+1 415-555-0123, starred=0, display_name=Sam`.
     /// The name comes last because it can contain commas.
     static func parseContacts(_ output: String) -> [Contact] {
-        var seen = Set<String>()
-        return output.split(separator: "\n").compactMap { line -> Contact? in
+        tidyContacts(output.split(separator: "\n").compactMap { line -> Contact? in
             guard line.hasPrefix("Row: "),
                 let numberStart = line.range(of: " data1="),
                 let starred = line.range(of: ", starred="),
@@ -234,14 +270,21 @@ struct ADBClient: Sendable {
                 numberStart.upperBound <= starred.lowerBound,
                 starred.upperBound <= nameStart.lowerBound
             else { return nil }
-            let number = String(line[numberStart.upperBound..<starred.lowerBound]
-                .filter { $0 == "+" || $0.isNumber || $0.isLetter || "*#,;".contains($0) })
-            let name = String(line[nameStart.upperBound...])
-            // Contacts synced from several accounts appear more than once.
-            guard isValidNumber(number), seen.insert(name + "\n" + number).inserted else { return nil }
             return Contact(
-                name: name, number: number,
+                name: String(line[nameStart.upperBound...]),
+                number: String(line[numberStart.upperBound..<starred.lowerBound]),
                 isFavorite: line[starred.upperBound..<nameStart.lowerBound] == "1")
+        })
+    }
+
+    /// Removes spaces and dashes from numbers, drops unusable ones and duplicates, and sorts.
+    static func tidyContacts(_ contacts: [Contact]) -> [Contact] {
+        var seen = Set<String>()
+        return contacts.compactMap { contact -> Contact? in
+            let number = tidyNumber(contact.number)
+            // Contacts synced from several accounts appear more than once.
+            guard isValidNumber(number), seen.insert(contact.name + "\n" + number).inserted else { return nil }
+            return Contact(name: contact.name, number: number, isFavorite: contact.isFavorite)
         }
         .sorted {
             if $0.isFavorite != $1.isFavorite { return $0.isFavorite }

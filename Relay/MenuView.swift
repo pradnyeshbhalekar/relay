@@ -3,7 +3,11 @@ import SwiftUI
 struct MenuView: View {
     let monitor: PhoneMonitor
     let notifications: NotificationMonitor
+    let texts: TextMonitor
     @State private var number = ""
+    @State private var tab = Tab.phone
+
+    private enum Tab { case phone, messages }
 
     private var trimmedNumber: String {
         number.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -25,7 +29,30 @@ struct MenuView: View {
             && !hasCall
     }
 
+    private var canText: Bool {
+        texts.companion.state == .connected && ADBClient.isValidNumber(trimmedNumber)
+    }
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Picker("Section", selection: $tab) {
+                Text("Phone").tag(Tab.phone)
+                Text("Messages").tag(Tab.messages)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            switch tab {
+            case .phone: phone
+            case .messages: MessagesView(texts: texts, monitor: monitor)
+            }
+        }
+        .padding()
+        .frame(width: 320)
+        .task { await notifications.updatePermission() }
+    }
+
+    private var phone: some View {
         VStack(alignment: .leading, spacing: 12) {
             LabeledContent("Phone") {
                 Label(connectionText, systemImage: "circle.fill")
@@ -38,6 +65,7 @@ struct MenuView: View {
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(dial)
                 Button("Dial", action: dial).disabled(!canDial)
+                Button("Text", action: text).disabled(!canText)
             }
 
             contactList
@@ -78,13 +106,11 @@ struct MenuView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            CompanionStatus(companion: notifications.companion)
             OpenAtLoginToggle()
             Button("Quit Relay") { NSApplication.shared.terminate(nil) }
                 .buttonStyle(.plain)
         }
-        .padding()
-        .frame(width: 320)
-        .task { await notifications.updatePermission() }
     }
 
     private var contactList: some View {
@@ -136,6 +162,13 @@ struct MenuView: View {
         monitor.dial(trimmedNumber)
     }
 
+    /// Opens the conversation. Nothing is sent until you press Send there.
+    private func text() {
+        guard canText else { return }
+        texts.target = .init(numbers: [trimmedNumber])
+        tab = .messages
+    }
+
     private var connectionText: String {
         guard monitor.hasChecked else { return "Checking…" }
         switch monitor.connectionError {
@@ -143,7 +176,7 @@ struct MenuView: View {
         case .adbMissing: return "adb missing"
         case .unauthorized: return "Unauthorized"
         case .multipleDevices: return "Too many devices"
-        case .disconnected: return "Disconnected"
+        case .disconnected, .phoneNotFound: return "Disconnected"
         default: return "Not responding"
         }
     }
@@ -155,6 +188,35 @@ struct MenuView: View {
         case .ringing: "\(monitor.caller ?? "Unknown caller") is calling"
         case .onCall: monitor.caller.map { "On a call with \($0)" } ?? "On a call"
         case .unknown: "Unknown"
+        }
+    }
+}
+
+private struct CompanionStatus: View {
+    let companion: Companion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Phone app")
+                Spacer()
+                switch companion.state {
+                case .connected: Label("Ready", systemImage: "circle.fill").foregroundStyle(.green)
+                case .searching: Text("Looking for phone…").foregroundStyle(.secondary)
+                case .notPaired: EmptyView()
+                }
+                // Pairing also allows calls, so offer it if that hasn't happened.
+                if companion.state != .connected || companion.calls == nil {
+                    Button(companion.state == .notPaired ? "Pair phone" : "Pair again") { companion.pair() }
+                        .disabled(companion.isPairing)
+                }
+            }
+            if let error = companion.pairingError {
+                Text(error.message)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
