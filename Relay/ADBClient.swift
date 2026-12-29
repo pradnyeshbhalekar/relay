@@ -4,7 +4,15 @@ import Foundation
 // It has no UI code, so new phone features can be added here later.
 
 enum CallState: Equatable, Sendable {
-    case idle, ringing, onCall, unknown
+    /// `calling` is an outgoing call that hasn't been picked up yet.
+    case idle, ringing, calling, onCall, unknown
+}
+
+struct Contact: Identifiable, Hashable, Sendable {
+    let name: String
+    let number: String
+    let isFavorite: Bool
+    var id: String { name + "\n" + number }
 }
 
 enum ADBError: Error, Equatable {
@@ -18,6 +26,7 @@ enum ADBError: Error, Equatable {
     case notOnCall
     case alreadyOnCall
     case timedOut
+    case contactsUnavailable
     case commandFailed
 
     var message: String {
@@ -42,6 +51,8 @@ enum ADBError: Error, Equatable {
             "The phone is already ringing or on a call."
         case .timedOut:
             "The phone took too long to respond. Check its screen before trying again."
+        case .contactsUnavailable:
+            "Couldn't read contacts from the phone. Unlock it, then click the reload button."
         case .commandFailed:
             "The phone didn't accept that command. Check its screen and try again."
         }
@@ -83,8 +94,22 @@ struct ADBClient: Sendable {
         let device = try await connectedDevice()
         // With no call in progress, this key would turn the phone's screen off instead.
         let state = try await callState(on: device)
-        guard state == .onCall || state == .ringing else { throw ADBError.notOnCall }
+        guard state == .onCall || state == .calling || state == .ringing else { throw ADBError.notOnCall }
         _ = try await shell("input keyevent KEYCODE_ENDCALL", on: device)
+    }
+
+    /// Reads contacts that have a phone number. The result is never saved or logged.
+    func contacts() async throws -> [Contact] {
+        let device = try await connectedDevice()
+        let output = try await shell(
+            "content query --uri content://com.android.contacts/data/phones"
+                + " --projection data1:starred:display_name", on: device)
+        let contacts = Self.parseContacts(output)
+        // "content" can report an error and still exit normally.
+        if contacts.isEmpty && !output.contains("No result found") {
+            throw ADBError.contactsUnavailable
+        }
+        return contacts
     }
 
     // MARK: Checks and parsing
@@ -110,14 +135,51 @@ struct ADBClient: Sendable {
     }
 
     /// With two SIMs there are two lines. Ringing wins, then on a call.
+    /// Some phones may not report the precise state; then any outgoing call counts as on a call.
     static func parseCallState(_ output: String) -> CallState {
         let values = output.split(whereSeparator: \.isNewline).compactMap { line -> Int? in
             guard let range = line.range(of: "mCallState=") else { return nil }
             return Int(line[range.upperBound...].prefix(while: \.isNumber))
         }
         if values.contains(1) { return .ringing }
-        if values.contains(2) { return .onCall }
+        if values.contains(2) {
+            let label = "Foreground call state: "
+            let precise = output.split(whereSeparator: \.isNewline).compactMap { line -> Int? in
+                guard let range = line.range(of: label) else { return nil }
+                return Int(line[range.upperBound...].prefix(while: \.isNumber))
+            }
+            // 1 is active, 3 is dialing, 4 is ringing at the other end.
+            let isWaiting = precise.contains(3) || precise.contains(4)
+            return isWaiting && !precise.contains(1) ? .calling : .onCall
+        }
         return values.contains(0) ? .idle : .unknown
+    }
+
+    /// Reads lines like `Row: 0 data1=+1 415-555-0123, starred=0, display_name=Sam`.
+    /// The name comes last because it can contain commas.
+    static func parseContacts(_ output: String) -> [Contact] {
+        var seen = Set<String>()
+        return output.split(separator: "\n").compactMap { line -> Contact? in
+            guard line.hasPrefix("Row: "),
+                let numberStart = line.range(of: " data1="),
+                let starred = line.range(of: ", starred="),
+                let nameStart = line.range(of: ", display_name="),
+                numberStart.upperBound <= starred.lowerBound,
+                starred.upperBound <= nameStart.lowerBound
+            else { return nil }
+            let number = String(line[numberStart.upperBound..<starred.lowerBound]
+                .filter { $0 == "+" || $0.isNumber || $0.isLetter || "*#,;".contains($0) })
+            let name = String(line[nameStart.upperBound...])
+            // Contacts synced from several accounts appear more than once.
+            guard isValidNumber(number), seen.insert(name + "\n" + number).inserted else { return nil }
+            return Contact(
+                name: name, number: number,
+                isFavorite: line[starred.upperBound..<nameStart.lowerBound] == "1")
+        }
+        .sorted {
+            if $0.isFavorite != $1.isFavorite { return $0.isFavorite }
+            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
     }
 
     // MARK: Running adb
@@ -132,7 +194,7 @@ struct ADBClient: Sendable {
         // Filtered on the phone, because the full output can include phone numbers.
         // "|| true" stops "no match" from counting as a failed command.
         let output = try await shell(
-            "dumpsys telephony.registry | grep mCallState || true", on: device)
+            "dumpsys telephony.registry | grep -E 'mCallState|mPreciseCallState' || true", on: device)
         return Self.parseCallState(output)
     }
 
@@ -166,22 +228,28 @@ struct ADBClient: Sendable {
         process.terminationHandler = { _ in finished.signal() }
         do { try process.run() } catch { throw ADBError.commandFailed }
 
-        if finished.wait(timeout: .now() + 8) == .timedOut {
-            process.terminate()
-            throw ADBError.timedOut
-        }
-
-        // Every command here prints far less than a pipe holds, so reading after exit is safe.
+        // Read while the command runs, because a long contact list can fill the pipe.
         // Non-blocking, because adb's background server could keep the pipe open.
         let descriptor = pipe.fileHandleForReading.fileDescriptor
         _ = fcntl(descriptor, F_SETFL, O_NONBLOCK)
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: 4096)
-        while true {
-            let count = read(descriptor, &buffer, buffer.count)
-            guard count > 0 else { break }
-            data.append(contentsOf: buffer[0..<count])
+        func drain() {
+            while true {
+                let count = read(descriptor, &buffer, buffer.count)
+                guard count > 0 else { break }
+                data.append(contentsOf: buffer[0..<count])
+            }
         }
+        let deadline = DispatchTime.now() + 8
+        while finished.wait(timeout: .now() + 0.02) == .timedOut {
+            drain()
+            if DispatchTime.now() > deadline {
+                process.terminate()
+                throw ADBError.timedOut
+            }
+        }
+        drain()
         return (process.terminationStatus, String(decoding: data, as: UTF8.self))
     }
 }

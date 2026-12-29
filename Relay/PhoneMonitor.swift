@@ -9,10 +9,16 @@ final class PhoneMonitor {
     private(set) var actionError: ADBError?
     private(set) var hasChecked = false
     private(set) var isBusy = false
+    /// True for a few seconds after an outgoing call ends without being picked up.
+    private(set) var wasNotAnswered = false
+    private(set) var contacts: [Contact] = []
+    private(set) var contactsError: ADBError?
+    private(set) var isLoadingContacts = false
 
     @ObservationIgnored var onRinging: () -> Void = {}
     @ObservationIgnored private let adb = ADBClient()
     @ObservationIgnored private var latestCheck = 0
+    @ObservationIgnored private var clearResult: Task<Void, Never>?
     @ObservationIgnored private var polling: Task<Void, Never>?
     @ObservationIgnored private var activity: (any NSObjectProtocol)?
 
@@ -35,6 +41,17 @@ final class PhoneMonitor {
     func answer() { perform { try await $0.answer() } }
     func hangUp() { perform { try await $0.hangUp() } }
 
+    /// Contacts stay in memory only, and are read again each time the phone reconnects.
+    func loadContacts() {
+        guard !isLoadingContacts else { return }
+        isLoadingContacts = true
+        contactsError = nil
+        Task {
+            do { contacts = try await adb.contacts() } catch { contactsError = Self.adbError(error) }
+            isLoadingContacts = false
+        }
+    }
+
     private func perform(_ action: @escaping @Sendable (ADBClient) async throws -> Void) {
         guard !isBusy else { return }
         isBusy = true
@@ -55,6 +72,7 @@ final class PhoneMonitor {
         guard check == latestCheck else { return }
 
         let previous = callState
+        let wasConnected = isConnected
         switch result {
         case .success(let state):
             connectionError = nil
@@ -64,6 +82,17 @@ final class PhoneMonitor {
             callState = .unknown
         }
         hasChecked = true
+        if isConnected && !wasConnected { loadContacts() }
+        if callState != previous {
+            clearResult?.cancel()
+            wasNotAnswered = previous == .calling && callState == .idle
+            if wasNotAnswered {
+                clearResult = Task {
+                    try? await Task.sleep(for: .seconds(10))
+                    if !Task.isCancelled { wasNotAnswered = false }
+                }
+            }
+        }
         if callState == .ringing && previous != .ringing { onRinging() }
     }
 

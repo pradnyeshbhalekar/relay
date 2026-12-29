@@ -27,10 +27,13 @@ To keep it, quit Relay, then drag `Relay.app` from `build/Build/Products/Release
 ## Good to know
 
 - Numbers can have 3 to 20 digits and an optional `+` at the start. Spaces and dashes are rejected.
+- Type a name or number to search the phone's contacts. Clicking one fills in its number; press Dial to call.
+- Contacts are read when the phone connects. Click the reload button after changing one on the phone.
 - Hang up also declines a call that is ringing.
 - The call status is checked about every 1.5 seconds, so it can lag slightly.
-- "On a call" also covers a call you dialed that hasn't been picked up yet.
-- Relay doesn't save or log phone numbers. The phone keeps its own call history as usual.
+- A call you dialed shows "Calling…" until it's picked up. If it never is, Relay shows "Not answered" for 10 seconds.
+- If the other person declines, the phone may keep the call open while the network plays a message. Relay shows "Calling…" until the phone ends it, or you can click Hang up.
+- Relay doesn't save or log phone numbers or contacts. The phone keeps its own call history as usual.
 - No ring notification? Check System Settings > Notifications > Relay.
 
 ## Files

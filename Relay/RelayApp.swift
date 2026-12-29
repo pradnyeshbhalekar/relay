@@ -26,7 +26,7 @@ private struct MenuBarIcon: View {
         if monitor.hasChecked && !monitor.isConnected { return "phone.badge.waveform" }
         switch monitor.callState {
         case .ringing: return "phone.arrow.down.left.fill"
-        case .onCall: return "phone.connection.fill"
+        case .calling, .onCall: return "phone.connection.fill"
         case .idle, .unknown: return "phone"
         }
     }

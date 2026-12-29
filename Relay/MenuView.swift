@@ -8,9 +8,20 @@ struct MenuView: View {
         number.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var matches: [Contact] {
+        guard !trimmedNumber.isEmpty else { return monitor.contacts }
+        return monitor.contacts.filter {
+            $0.name.localizedStandardContains(trimmedNumber) || $0.number.contains(trimmedNumber)
+        }
+    }
+
+    private var hasCall: Bool {
+        [.ringing, .calling, .onCall].contains(monitor.callState)
+    }
+
     private var canDial: Bool {
         monitor.isConnected && !monitor.isBusy && !trimmedNumber.isEmpty
-            && monitor.callState != .ringing && monitor.callState != .onCall
+            && !hasCall
     }
 
     var body: some View {
@@ -22,11 +33,13 @@ struct MenuView: View {
             LabeledContent("Call", value: callText)
 
             HStack {
-                TextField("Number, like +14155550123", text: $number)
+                TextField("Name or number", text: $number)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(dial)
                 Button("Dial", action: dial).disabled(!canDial)
             }
+
+            contactList
 
             HStack {
                 Button { monitor.answer() } label: {
@@ -39,12 +52,11 @@ struct MenuView: View {
                     Label("Hang up", systemImage: "phone.down.fill").frame(maxWidth: .infinity)
                 }
                 .tint(.red)
-                .disabled(monitor.isBusy
-                    || (monitor.callState != .ringing && monitor.callState != .onCall))
+                .disabled(monitor.isBusy || !hasCall)
             }
             .buttonStyle(.borderedProminent)
 
-            if let error = monitor.connectionError ?? monitor.actionError {
+            if let error = monitor.connectionError ?? monitor.actionError ?? monitor.contactsError {
                 Text(error.message)
                     .font(.callout)
                     .foregroundStyle(.red)
@@ -57,6 +69,50 @@ struct MenuView: View {
         }
         .padding()
         .frame(width: 320)
+    }
+
+    private var contactList: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Contacts").font(.headline)
+                Spacer()
+                Button { monitor.loadContacts() } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.borderless)
+                    .help("Reload contacts from the phone")
+                    .accessibilityLabel("Reload contacts")
+                    .disabled(!monitor.isConnected || monitor.isLoadingContacts)
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(matches) { contact in
+                        // Only fills in the number, so a stray click can't place a call.
+                        Button { number = contact.number } label: {
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text(contact.name).lineLimit(1)
+                                    Text(contact.number).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if contact.isFavorite {
+                                    Image(systemName: "star.fill").foregroundStyle(.yellow)
+                                        .accessibilityLabel("Favorite")
+                                }
+                            }
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .frame(height: 180)
+            .overlay {
+                if matches.isEmpty {
+                    Text(monitor.isLoadingContacts ? "Loading…" : "No matching contacts")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 
     private func dial() {
@@ -78,7 +134,8 @@ struct MenuView: View {
 
     private var callText: String {
         switch monitor.callState {
-        case .idle: "No call"
+        case .idle: monitor.wasNotAnswered ? "Not answered" : "No call"
+        case .calling: "Calling…"
         case .ringing: "Ringing"
         case .onCall: "On a call"
         case .unknown: "Unknown"
