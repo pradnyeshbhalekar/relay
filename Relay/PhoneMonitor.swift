@@ -1,0 +1,73 @@
+import Foundation
+import Observation
+
+/// Checks the phone regularly and holds what the menu shows.
+@MainActor @Observable
+final class PhoneMonitor {
+    private(set) var callState = CallState.unknown
+    private(set) var connectionError: ADBError?
+    private(set) var actionError: ADBError?
+    private(set) var hasChecked = false
+    private(set) var isBusy = false
+
+    @ObservationIgnored var onRinging: () -> Void = {}
+    @ObservationIgnored private let adb = ADBClient()
+    @ObservationIgnored private var latestCheck = 0
+    @ObservationIgnored private var polling: Task<Void, Never>?
+    @ObservationIgnored private var activity: (any NSObjectProtocol)?
+
+    var isConnected: Bool { hasChecked && connectionError == nil }
+
+    func start() {
+        guard polling == nil else { return }
+        // Stops macOS from slowing the checks down while the menu is closed.
+        activity = ProcessInfo.processInfo.beginActivity(
+            options: .userInitiatedAllowingIdleSystemSleep, reason: "Watching for calls")
+        polling = Task {
+            while !Task.isCancelled {
+                await refresh()
+                try? await Task.sleep(for: .seconds(1.5))
+            }
+        }
+    }
+
+    func dial(_ number: String) { perform { try await $0.dial(number) } }
+    func answer() { perform { try await $0.answer() } }
+    func hangUp() { perform { try await $0.hangUp() } }
+
+    private func perform(_ action: @escaping @Sendable (ADBClient) async throws -> Void) {
+        guard !isBusy else { return }
+        isBusy = true
+        actionError = nil
+        Task {
+            do { try await action(adb) } catch { actionError = Self.adbError(error) }
+            await refresh()
+            isBusy = false
+        }
+    }
+
+    private func refresh() async {
+        latestCheck += 1
+        let check = latestCheck
+        let result: Result<CallState, ADBError>
+        do { result = .success(try await adb.callState()) } catch { result = .failure(Self.adbError(error)) }
+        // A newer check has started, so this answer may be out of date.
+        guard check == latestCheck else { return }
+
+        let previous = callState
+        switch result {
+        case .success(let state):
+            connectionError = nil
+            callState = state
+        case .failure(let error):
+            connectionError = error
+            callState = .unknown
+        }
+        hasChecked = true
+        if callState == .ringing && previous != .ringing { onRinging() }
+    }
+
+    private static func adbError(_ error: any Error) -> ADBError {
+        error as? ADBError ?? .commandFailed
+    }
+}
