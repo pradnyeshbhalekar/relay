@@ -7,7 +7,10 @@ struct RelayApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuView(monitor: delegate.monitor, notifications: delegate.notifications, texts: delegate.texts)
+            MenuView(monitor: delegate.monitor, notifications: delegate.notifications, texts: delegate.texts,
+                clipboard: delegate.clipboard,
+                showCall: { delegate.callWindow.show() },
+                showPairing: { delegate.pairingWindow.show() })
         } label: {
             MenuBarIcon(monitor: delegate.monitor)
         }
@@ -23,7 +26,7 @@ private struct MenuBarIcon: View {
     }
 
     private var symbol: String {
-        if monitor.hasChecked && !monitor.isConnected { return "phone.badge.waveform" }
+        if !monitor.isConnected { return "phone.badge.waveform" }
         switch monitor.callState {
         case .ringing: return "phone.arrow.down.left.fill"
         case .calling, .onCall: return "phone.connection.fill"
@@ -38,14 +41,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private(set) lazy var monitor = PhoneMonitor(companion: companion)
     private(set) lazy var notifications = NotificationMonitor(companion: companion)
     private(set) lazy var texts = TextMonitor(companion: companion)
+    private(set) lazy var clipboard = ClipboardSync(companion: companion)
+    private(set) lazy var pairingWindow = PairingWindow(companion: companion)
     private var batteryWarning = BatteryWarning()
-    private lazy var callWindow = IncomingCallWindow(monitor: monitor)
+    private(set) lazy var callWindow = CallWindow(monitor: monitor)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         closeOtherCopies()
-        monitor.onRinging = { [weak self] in self?.callWindow.show() }
-        monitor.onRingingEnded = { [weak self] in self?.callWindow.close() }
+        monitor.onCallChanged = { [weak self] in self?.callWindow.callChanged(from: $0, to: $1) }
         companion.onLink = { NSWorkspace.shared.open($0) }
+        companion.onClipboard = { [clipboard] in clipboard.take($0) }
+        companion.onFile = { NotificationMonitor.showFile($0) }
+        companion.onFileProblem = { NotificationMonitor.showFileProblem($0, $1) }
         companion.onInfo = { [weak self] in
             if self?.batteryWarning.isNeeded(for: $0) == true, let level = $0.battery {
                 NotificationMonitor.showLowBattery(level)
@@ -57,8 +64,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         UNUserNotificationCenter.current().delegate = self
         NotificationMonitor.addButtons()
         Task { await notifications.askPermission() }
-        notifications.start()
         companion.start()
+        clipboard.start()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [companion] _ in MainActor.assumeIsolated { companion.checkConnection() } }
     }
 
     /// The phone accepts one connection, so two copies of Relay would keep cutting each other off.
@@ -69,13 +79,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
-    // Runs when you press a button on a notification.
+    // Runs when you click a notification or one of its buttons.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
         let content = response.notification.request.content
         if response.actionIdentifier == NotificationMonitor.copyAction {
             if let code = content.userInfo["code"] as? String { await NotificationMonitor.copy(code) }
+            return
+        }
+        if let file = content.userInfo["file"] as? String {
+            // Shows it in Finder rather than opening it.
+            if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: file)])
+            }
             return
         }
         guard let text = (response as? UNTextInputNotificationResponse)?.userText, !text.isEmpty,

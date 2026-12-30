@@ -2,7 +2,7 @@ import AppKit
 import Observation
 import UserNotifications
 
-/// Checks the chosen apps for new notifications and shows them on the Mac.
+/// Shows new notifications from the chosen apps on the Mac.
 @MainActor @Observable
 final class NotificationMonitor {
     /// The only thing saved: which apps are turned on.
@@ -15,9 +15,7 @@ final class NotificationMonitor {
     @ObservationIgnored var onCleared: @MainActor (_ remaining: Set<String>, _ apps: Set<String>) -> Void =
         NotificationMonitor.clearOnMac
     @ObservationIgnored let companion: Companion
-    @ObservationIgnored private let adb = ADBClient()
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private var polling: Task<Void, Never>?
     /// What was already seen for each app. An app that isn't here hasn't been checked yet.
     @ObservationIgnored private var seen: [String: Set<String>] = [:]
 
@@ -52,16 +50,6 @@ final class NotificationMonitor {
         companion.chosenApps = chosenApps
     }
 
-    func start(every interval: Duration = .seconds(5)) {
-        guard polling == nil else { return }
-        polling = Task {
-            while !Task.isCancelled {
-                await check()
-                try? await Task.sleep(for: interval)
-            }
-        }
-    }
-
     func askPermission() async {
         let center = UNUserNotificationCenter.current()
         _ = try? await center.requestAuthorization(options: [.alert, .sound])
@@ -73,19 +61,9 @@ final class NotificationMonitor {
         isAllowed = status != .denied
     }
 
-    private func check() async {
-        // The companion app sends changes by itself, so adb is only the backup.
-        guard companion.state != .connected else { return }
-        let asked = chosenApps
-        // While the phone is disconnected there's nothing to do; the menu already says so.
-        guard let snapshot = try? await adb.notifications(from: asked), companion.state != .connected
-        else { return }
-        take(snapshot, for: asked)
-    }
-
-    private func take(_ snapshot: NotificationSnapshot, for asked: Set<String>? = nil) {
+    private func take(_ snapshot: NotificationSnapshot) {
         if snapshot.apps != knownApps { knownApps.formUnion(snapshot.apps) }
-        let apps = (asked ?? chosenApps).intersection(chosenApps)
+        let apps = chosenApps
         // Android briefly reports nothing at all while it restarts the companion app's access.
         // Believing that would clear everything here, then show it all again as new.
         if snapshot.apps.isEmpty && apps.contains(where: { seen[$0] != nil }) { return }
@@ -127,8 +105,8 @@ final class NotificationMonitor {
     }
 
     private static func signature(_ item: PhoneNotification) -> String {
-        // adb lists two times as "a/b". Without the key, both sources give the same result.
-        [String(item.when.prefix { $0 != "/" }), item.title, item.text].joined(separator: "\u{0}")
+        // Without the key, because apps can repost the same message under a new one.
+        [item.when, item.title, item.text].joined(separator: "\u{0}")
     }
 
     // MARK: Buttons
@@ -184,6 +162,29 @@ final class NotificationMonitor {
         }
     }
 
+    static func showFile(_ file: URL) {
+        let content = UNMutableNotificationContent()
+        content.title = "File from your phone"
+        content.body = "\(file.lastPathComponent) is in Downloads"
+        content.sound = .default
+        content.userInfo = ["file": file.path]
+        show(content)
+    }
+
+    static func showFileProblem(_ name: String, _ problem: RelayError) {
+        let content = UNMutableNotificationContent()
+        content.title = "File not sent"
+        content.subtitle = name
+        content.body = problem.message
+        content.sound = .default
+        show(content)
+    }
+
+    private static func show(_ content: UNMutableNotificationContent) {
+        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        Task { try? await UNUserNotificationCenter.current().add(request) }
+    }
+
     /// Contains the name or number, and stays in Notification Center until cleared.
     static func showMissedCall(from caller: String?) {
         let content = UNMutableNotificationContent()
@@ -231,7 +232,7 @@ struct BatteryWarning {
     }
 }
 
-/// App names and icons. The companion app sends the real ones; with only adb, these are stand-ins.
+/// App names and icons. The phone sends the real ones, and these are stand-ins until it has.
 @MainActor
 enum AppStyle {
     static let startingApps = [

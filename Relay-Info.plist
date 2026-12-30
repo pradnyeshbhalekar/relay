@@ -4,6 +4,8 @@
 <dict>
 	<key>NSBonjourServices</key>
 	<array><string>_relay._tcp</string></array>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Relay saves files you send from your phone in Downloads.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Relay uses your Wi-Fi to connect to the companion app on your phone.</string>
 </dict>

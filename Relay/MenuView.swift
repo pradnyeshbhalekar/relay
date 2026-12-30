@@ -4,6 +4,9 @@ struct MenuView: View {
     let monitor: PhoneMonitor
     let notifications: NotificationMonitor
     let texts: TextMonitor
+    let clipboard: ClipboardSync
+    let showCall: () -> Void
+    let showPairing: () -> Void
     @State private var number = ""
     @State private var tab = Tab.phone
 
@@ -30,7 +33,7 @@ struct MenuView: View {
     }
 
     private var canText: Bool {
-        texts.companion.state == .connected && ADBClient.isValidNumber(trimmedNumber)
+        texts.companion.state == .connected && PhoneNumber.isValidNumber(trimmedNumber)
     }
 
     var body: some View {
@@ -71,6 +74,10 @@ struct MenuView: View {
                     Text(callText)
                     if let start = monitor.callStart {
                         Text(start, style: .timer).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    if monitor.callState == .calling || monitor.callState == .onCall {
+                        Spacer()
+                        Button("Show", action: showCall).help("Opens the call window, with hold and the keypad")
                     }
                 }
             }
@@ -118,12 +125,24 @@ struct MenuView: View {
                     }
                     .help("Plays the phone's alarm sound, even on silent")
                     Button { monitor.sendLink(NSPasteboard.general.string(forType: .string) ?? "") } label: {
-                        Label(monitor.linkWasSent ? "Link sent" : "Send link", systemImage: "link")
+                        Label(monitor.justSent == .link ? "Link sent" : "Send link", systemImage: "link")
                             .frame(maxWidth: .infinity)
                     }
                     .help("Sends the web link you copied to the phone")
                 }
                 .disabled(monitor.isBusy)
+                if info.canShare {
+                    shareButtons
+                    Toggle("Copy to phone automatically", isOn: Binding(
+                        get: { clipboard.isOn }, set: { clipboard.isOn = $0 }))
+                        .help("Sends any text you copy, except what password managers mark as private")
+                    if clipboard.needsPermission {
+                        Text("In System Settings > Privacy & Security, always allow Relay to paste from other apps.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
             Menu("Notifications from…") {
                 ForEach(notifications.listedApps, id: \.self) { app in
@@ -138,11 +157,48 @@ struct MenuView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            CompanionStatus(companion: notifications.companion)
+            CompanionStatus(companion: notifications.companion, showPairing: showPairing)
             OpenAtLoginToggle()
             Button("Quit Relay") { NSApplication.shared.terminate(nil) }
                 .buttonStyle(.plain)
         }
+    }
+
+    private var shareButtons: some View {
+        HStack {
+            Button(action: copyToPhone) {
+                Label(monitor.justSent == .clipboard ? "Copied" : "Copy to phone", systemImage: "doc.on.clipboard")
+                    .frame(maxWidth: .infinity)
+            }
+            .help("Puts the text you copied on the phone's clipboard")
+            .disabled(monitor.isBusy)
+            Button(action: chooseFiles) {
+                Label(notifications.companion.fileProgress.map { "Sending \(Int($0 * 100))%" } ?? "Send file…",
+                    systemImage: "doc.fill")
+                    .monospacedDigit()
+                    .frame(maxWidth: .infinity)
+            }
+            .help("Saves files in Downloads on the phone")
+            .disabled(notifications.companion.fileProgress != nil)
+        }
+    }
+
+    private func copyToPhone() {
+        let copied = NSPasteboard.general
+        // Password managers mark what they copy this way.
+        let isSecret = copied.types?.contains(.init("org.nspasteboard.ConcealedType")) == true
+        monitor.copyToPhone(copied.string(forType: .string) ?? "", isSecret: isSecret)
+    }
+
+    private func chooseFiles() {
+        let companion = notifications.companion
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Send"
+        panel.message = "Choose files to send to your phone"
+        // Relay has no Dock icon, so the window would otherwise open behind other apps.
+        NSApp.activate()
+        panel.begin { if $0 == .OK { companion.sendFiles(panel.urls) } }
     }
 
     private func batterySymbol(_ level: Int, isCharging: Bool) -> String {
@@ -180,7 +236,7 @@ struct MenuView: View {
                     .buttonStyle(.borderless)
                     .help("Reload contacts from the phone")
                     .accessibilityLabel("Reload contacts")
-                    .disabled(!monitor.isConnected || monitor.isLoadingContacts)
+                    .disabled(!monitor.isConnected)
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -208,7 +264,7 @@ struct MenuView: View {
             .frame(height: 180)
             .overlay {
                 if matches.isEmpty {
-                    Text(monitor.isLoadingContacts ? "Loading…" : "No matching contacts")
+                    Text("No matching contacts")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -228,14 +284,10 @@ struct MenuView: View {
     }
 
     private var connectionText: String {
-        guard monitor.hasChecked else { return "Checking…" }
         switch monitor.connectionError {
         case nil: return "Connected"
-        case .adbMissing: return "adb missing"
-        case .unauthorized: return "Unauthorized"
-        case .multipleDevices: return "Too many devices"
-        case .disconnected, .phoneNotFound: return "Disconnected"
-        default: return "Not responding"
+        case .notPaired: return "Not paired"
+        default: return "Looking for phone…"
         }
     }
 
@@ -252,6 +304,7 @@ struct MenuView: View {
 
 private struct CompanionStatus: View {
     let companion: Companion
+    let showPairing: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -260,16 +313,24 @@ private struct CompanionStatus: View {
                 Spacer()
                 switch companion.state {
                 case .connected: Label("Ready", systemImage: "circle.fill").foregroundStyle(.green)
-                case .searching: Text("Looking for phone…").foregroundStyle(.secondary)
-                case .notPaired: EmptyView()
+                case .searching, .notPaired: EmptyView()
                 }
-                // Pairing also allows calls, so offer it if that hasn't happened.
-                if companion.state != .connected || companion.calls == nil {
-                    Button(companion.state == .notPaired ? "Pair phone" : "Pair again") { companion.pair() }
-                        .disabled(companion.isPairing)
+                if companion.state != .connected {
+                    Button(companion.state == .notPaired ? "Pair phone" : "Pair again", action: showPairing)
                 }
             }
-            if let error = companion.pairingError {
+            if companion.state == .connected && companion.calls == nil {
+                HStack {
+                    Text("To control calls, connect a USB cable once.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Allow calls") { companion.allowCalls() }
+                        .disabled(companion.isAllowingCalls)
+                }
+            }
+            if let error = companion.setupError {
                 Text(error.message)
                     .font(.caption)
                     .foregroundStyle(.red)

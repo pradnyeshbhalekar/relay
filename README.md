@@ -1,28 +1,18 @@
 # Relay
 
 A Mac menu bar app that dials, answers and hangs up calls on a Pixel over Wi-Fi.
-It uses a small companion app on the phone, with adb for setup and as a backup.
+It uses a small companion app on the phone, paired with a QR code. A USB cable is needed once to set it up, and Wireless debugging is never needed.
 Call audio stays on the phone.
 
 ## What you need
 
 - macOS 14 or later, and Xcode
-- adb: `brew install --cask android-platform-tools`
-- USB debugging turned on, on the phone, and this Mac allowed
-
-### Without a cable
-
-1. Put the phone and Mac on the same Wi-Fi, and only use one you trust.
-2. On the phone, turn on Developer options > Wireless debugging, open it and tap **Pair device with pairing code**.
-3. In Terminal, run `adb pair IP:PORT` with the address shown, then enter the code.
-
-You only pair once, but you may need to turn Wireless debugging on again after restarting the phone.
+- For setup only: a USB cable, adb (`brew install --cask android-platform-tools`), and USB debugging turned on, on the phone
 
 ## Run it
 
-1. Connect the phone by USB or Wi-Fi.
-2. Open `Relay.xcodeproj` in Xcode and press **Cmd+R**.
-3. Click the phone icon in the menu bar. Relay has no Dock icon or main window.
+1. Open `Relay.xcodeproj` in Xcode and press **Cmd+R**.
+2. Click the phone icon in the menu bar. Relay has no Dock icon or main window.
 
 Or build it in Terminal from this folder:
 
@@ -34,23 +24,28 @@ Then turn on **Open at login** in Relay's menu, so it can ring after a restart.
 
 ## Set up the companion app
 
-With the app in the `companion` folder, calls, contacts, texts, notifications and replies work without adb or Wireless debugging. Build it with JDK 17 and install it while the phone is connected through adb:
+Everything goes through the app in the `companion` folder. Build it with JDK 17, connect the phone with a USB cable and install it:
 
     cd companion
     ./gradlew :app:assembleRelease
     adb install -r app/build/outputs/apk/release/app-release.apk
 
 1. On the phone, open **Relay**, tap buttons 1 to 5: notification access, running in background, calls and contacts, texts, and links and Ring my phone.
-2. On the Mac, click **Pair phone** in Relay's menu while adb is still connected. Allow local network access if macOS asks.
-3. When **Phone app** says **Ready**, you can turn off Wireless debugging.
+2. On the Mac, click **Pair phone** in Relay's menu. Allow local network access if macOS asks.
+3. On the phone, tap **Scan the code on your Mac** and point it at the code. **Phone app** then says **Ready**.
+4. If the Mac shows **Allow calls**, click it while the cable is still connected. Android has no switch for call control, so this needs a cable once. It lasts until you uninstall the phone app.
+5. Unplug the cable. You can also turn off USB debugging until you next update the phone app.
 
 To reply, hover over a notification, click **Reply**, type and press **Send**.
 
 - The phone and Mac must be on the same Wi-Fi. The link is encrypted, and only the paired Mac can use it.
 - You can only reply while the notification is still on the phone, and only if its app offers Reply.
 - Relay knows when the phone has handed a reply to the app, not whether it was delivered.
-- Pairing also allows "manage ongoing calls" for the companion app, because Android has no switch for it. To undo it, run `adb shell appops set local.relay.companion MANAGE_ONGOING_CALLS default` or uninstall the app.
-- If the companion app isn't connected, Relay uses adb when it's available.
+- Each code works once, and only while its window is open. The secret in it never crosses the network.
+- The code scanner is part of Google Play services. Android may take a minute to download it the first time.
+- The Mac finds the phone with Bonjour, or at its last address if the network blocks that. Networks that keep devices apart, such as many guest and office ones, won't work. Use the phone's hotspot there.
+- If the Mac's firewall is on, allow incoming connections for Relay to pair.
+- **Allow calls** turns on "manage ongoing calls" for the companion app, because Android has no switch for it. To undo it, run `adb shell appops set local.relay.companion MANAGE_ONGOING_CALLS default` or uninstall the app.
 
 ## Texts
 
@@ -71,23 +66,38 @@ These need the companion app.
 - To send a link to the phone, copy it on the Mac and click **Send link**. Tap the notification on the phone to open it.
 - Only `http` and `https` links work in either direction.
 
+## Clipboard and files
+
+These need the companion app too. Nothing is shared until you ask for it, unless you turn on **Copy to phone automatically**.
+
+- **Copy to phone** puts the text you copied on the Mac on the phone's clipboard. Passwords marked as private by a password manager are hidden in Android's preview.
+- **Copy to phone automatically** sends any text you copy while the phone is connected. It's off until you turn it on. If macOS asks, always allow Relay to paste from other apps. It skips copied files and images, and anything a password manager marks as private. Passwords copied from other places, such as a web page or a note, are sent.
+- To copy text to the Mac, select it on the phone and choose **Copy to Mac**, which may be under the three dots. Sharing text and choosing **Send to Mac** does the same.
+- **Send file…** saves files in Downloads on the phone. Tap the notification to open one.
+- To send files or photos to the Mac, share them on the phone and choose **Send to Mac**. They're saved in Downloads, and clicking the notification shows them in Finder.
+- The first time, macOS asks whether Relay may use your Downloads folder.
+- Files never replace one with the same name. If the connection drops, the unfinished file is deleted and has to be sent again.
+- Folders have to be zipped first.
+
 ## Good to know
 
 - Numbers can have 3 to 20 digits and an optional `+` at the start. Spaces and dashes are rejected.
 - Type a name or number to search the phone's contacts. Clicking one fills in its number; press Dial to call.
-- Contacts are read when the phone connects, and the companion app sends changes by itself. With adb, click the reload button after changing one.
+- Contacts are read when the phone connects, and the companion app sends changes by itself.
 - When the phone rings, a call window appears with Accept and Decline, and the Mac plays Apple's Reflection ringtone.
 - The window shows the caller's contact name, or their number if they aren't in contacts. Hidden numbers show as "Unknown caller".
 - The X on the call window silences the Mac and hides the window. The phone keeps ringing.
-- If a second call comes in while you're on one, the window stays silent. Decline ends only the second call. With adb it offers Ignore instead, because adb can't choose which call to end.
+- If a second call comes in while you're on one, the window stays silent. Decline ends only the second call.
 - The call window appears even when a Focus such as Do Not Disturb is on.
 - Hang up also declines a call that is ringing.
-- During a call, the menu shows a timer, **Speaker** and **Mute**. They change the sound on the phone, and need the companion app.
+- The call window stays open during calls you accept or dial on the Mac, with a timer, **Mute**, **Speaker**, **Keypad** and **Hold**. If headphones or a car are connected, **Speaker** becomes **Sound**, so you can choose where the phone plays the call. These need the companion app.
+- With a second call on hold, click **Swap** to switch between them.
+- Closing the window doesn't end the call. Click **Show** in the menu to bring it back, or to open it for a call you started on the phone.
 - Missed calls appear as a notification with the caller's name or number, if the companion app is connected at the time.
-- The companion app reports calls right away. With adb, the status is checked about every 1.5 seconds.
+- The companion app reports calls right away.
 - A call you dialed shows "Calling…" until it's picked up. If it never is, Relay shows "Not answered" for 10 seconds.
 - If the other person declines, the phone may keep the call open while the network plays a message. Relay shows "Calling…" until the phone ends it, or you can click Hang up.
-- New notifications from Instagram, WhatsApp and Google Messages appear on the Mac right away, or within about 5 seconds with adb. Choose apps under **Notifications from…** in the menu.
+- New notifications from Instagram, WhatsApp and Google Messages appear on the Mac right away. Choose apps under **Notifications from…** in the menu.
 - Clearing or reading a notification on the phone also removes it from the Mac. Clearing it on the Mac leaves it on the phone.
 - Notifications with a login code have a **Copy code** button.
 - Silent, ongoing and summary notifications are skipped, and so is anything the phone's Do Not Disturb holds back.
@@ -96,16 +106,20 @@ These need the companion app.
 
 ## Files
 
-- `Relay/ADBClient.swift`: all adb commands, number checks and error messages
-- `Relay/ADBNotifications.swift`: reads app notifications from the phone
+- `Relay/Phone.swift`: call states, number checks and error messages
+- `Relay/USBSetup.swift`: the one step that needs a cable
+- `Relay/PhoneNotification.swift`: a notification from the phone
 - `Relay/NotificationMonitor.swift`: finds new notifications and shows them on the Mac
-- `Relay/Companion.swift`: pairing and the encrypted link to the companion app
+- `Relay/QRPairing.swift`: the pairing code and its window
+- `Relay/Companion.swift`: the encrypted link to the companion app
+- `Relay/ClipboardSync.swift`: copies to the phone automatically
+- `Relay/FileTransfer.swift`: saves files from the phone
 - `Relay/TextMonitor.swift` and `Relay/MessagesView.swift`: the Messages tab
 - `TESTING.md`: what still needs testing on a real phone
 - `design/logos/`: logo drafts
 - `companion/`: the Android companion app
-- `Relay/PhoneMonitor.swift`: regular status checks and button actions
+- `Relay/PhoneMonitor.swift`: the phone's calls and the button actions
 - `Relay/MenuView.swift`: the menu
 - `Relay/RelayApp.swift`: app startup and menu bar icon
-- `Relay/IncomingCallWindow.swift`: the call window and ringtone
+- `Relay/CallWindow.swift`: the call window and ringtone
 - `Relay/OpenAtLoginToggle.swift`: the Open at login switch

@@ -26,16 +26,16 @@ final class TextMonitor {
         var id: String { numbers.joined(separator: ",") }
         /// Businesses often send from a name, which can't be texted back. Groups aren't supported.
         var number: String? {
-            guard numbers.count == 1, let number = numbers.first.map(ADBClient.tidyNumber),
-                ADBClient.isValidNumber(number) else { return nil }
+            guard numbers.count == 1, let number = numbers.first.map(PhoneNumber.tidyNumber),
+                PhoneNumber.isValidNumber(number) else { return nil }
             return number
         }
     }
 
     private(set) var chats: [TextChat] = []
     private(set) var hasLoaded = false
-    private(set) var loadError: ADBError?
-    private(set) var sendError: ADBError?
+    private(set) var loadError: RelayError?
+    private(set) var sendError: RelayError?
     private(set) var isSending = false
     var isTabOpen = false {
         didSet { if isTabOpen != oldValue { companion.wantsTexts = isTabOpen } }
@@ -62,7 +62,7 @@ final class TextMonitor {
         guard let target else { return [] }
         let match = chats.first { $0.numbers == target.numbers } ?? chats.first {
             guard let number = target.number, $0.numbers.count == 1 else { return false }
-            return ADBClient.isSameNumber($0.numbers[0], number)
+            return PhoneNumber.isSameNumber($0.numbers[0], number)
         }
         return match?.messages ?? []
     }
@@ -80,14 +80,14 @@ final class TextMonitor {
         let text = draft
         isSending = true
         sendError = nil
-        var problem: ADBError?
-        do { try await companion.sendText(text, to: number) } catch { problem = error as? ADBError ?? .commandFailed }
+        var problem: RelayError?
+        do { try await companion.sendText(text, to: number) } catch { problem = error as? RelayError ?? .commandFailed }
         isSending = false
         if problem == nil && drafts[target.id] == text { drafts[target.id] = nil }
         if self.target == target { sendError = problem }
     }
 
-    private func take(_ result: Result<[TextChat], ADBError>) {
+    private func take(_ result: Result<[TextChat], RelayError>) {
         switch result {
         case .success(let new):
             chats = new

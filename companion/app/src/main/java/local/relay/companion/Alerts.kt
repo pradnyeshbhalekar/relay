@@ -12,9 +12,10 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
 
-/** Notifications Relay shows on the phone: links from the Mac, and the "find my phone" sound. */
+/** Notifications Relay shows on the phone: links and files from the Mac, and the "find my phone" sound. */
 object Alerts {
     private const val LINKS = "links"
+    private const val FILES = "files"
     private const val RING = "ring"
     private const val RING_ID = 1
     private const val RING_FOR = 60_000L
@@ -47,6 +48,24 @@ object Alerts {
             .setAutoCancel(true)
             .build())
         return null
+    }
+
+    /** Only a notice: the file is in Downloads whether or not Relay may show this. */
+    fun showFile(context: Context, file: Uri, name: String, type: String) {
+        if (!isAllowed(context)) return
+        manager(context).createNotificationChannel(
+            NotificationChannel(FILES, "Files from your Mac", NotificationManager.IMPORTANCE_DEFAULT))
+        val view = Intent(Intent.ACTION_VIEW).setDataAndType(file, type)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val open = PendingIntent.getActivity(
+            context, file.hashCode(), view, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        manager(context).notify("file", file.hashCode(), Notification.Builder(context, FILES)
+            .setSmallIcon(R.drawable.status)
+            .setContentTitle("File from your Mac")
+            .setContentText(name)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build())
     }
 
     /**

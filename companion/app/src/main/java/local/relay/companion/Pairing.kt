@@ -1,8 +1,6 @@
 package local.relay.companion
 
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.KeyPairGenerator
@@ -20,10 +18,9 @@ object Pairing {
 
     fun isPaired(context: Context) = prefs(context).contains("token")
 
-    /** Saves only a hash of the Mac's token, and returns this phone's certificate fingerprint. */
-    fun pair(context: Context, token: String): String {
+    /** Saves only a hash of the Mac's token. */
+    fun pair(context: Context, token: String) {
         prefs(context).edit().putString("token", sha256(token.toByteArray())).commit()
-        return fingerprint()
     }
 
     fun unpair(context: Context) {
@@ -62,14 +59,4 @@ object Pairing {
 
     private fun sha256(data: ByteArray) =
         MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
-}
-
-/** Relay on the Mac pairs through adb, which you've already approved on this phone. */
-class PairReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        val token = intent.getStringExtra("token") ?: return
-        if (!Regex("[0-9a-f]{64}").matches(token)) return
-        setResult(1, Pairing.pair(context, token), null)
-        RelayListener.current?.restartServer()
-    }
 }

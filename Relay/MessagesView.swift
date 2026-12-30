@@ -141,7 +141,7 @@ struct MessagesView: View {
     }
 
     private func name(of numbers: [String]) -> String {
-        numbers.map { ADBClient.contactName(for: ADBClient.tidyNumber($0), in: monitor.contacts) ?? $0 }
+        numbers.map { PhoneNumber.contactName(for: PhoneNumber.tidyNumber($0), in: monitor.contacts) ?? $0 }
             .joined(separator: ", ")
     }
 

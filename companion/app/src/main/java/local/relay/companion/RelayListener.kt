@@ -181,10 +181,18 @@ class RelayListener : NotificationListenerService() {
         .put("type", "status")
         .put("battery", battery)
         .put("charging", isCharging)
+        .put("shares", true)
         .put("ringing", Alerts.isRinging(this))
 
     /** Returns false if the Mac isn't connected. */
     fun openOnMac(link: String) = server?.openOnMac(link) == true
+
+    fun copyOnMac(text: String, done: (Boolean) -> Unit) = server?.copyOnMac(text, done) ?: done(false)
+
+    fun sendFiles(files: List<OutgoingFile>, done: (Int) -> Unit) = server?.sendFiles(files, done) ?: run {
+        files.forEach { it.stream.close() }
+        done(0)
+    }
 
     fun callMissed(number: String) { server?.callMissed(number) }
 

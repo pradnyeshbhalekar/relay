@@ -1,11 +1,19 @@
 package local.relay.companion
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.os.PersistableBundle
+import android.util.Base64
 import org.json.JSONObject
 import java.io.InputStream
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
@@ -17,6 +25,8 @@ import kotlin.concurrent.thread
  * Nothing is sent until the Mac has shown its token.
  */
 class LinkServer(private val listener: RelayListener) {
+    private companion object { const val CHUNK = 262_144; const val USUAL_PORT = 47110 }
+
     private class Client(val socket: Socket) {
         var chosen = emptySet<String>()
         var lastSnapshot = ""
@@ -26,11 +36,16 @@ class LinkServer(private val listener: RelayListener) {
         /** Texts are only sent while the Messages tab is open on the Mac. */
         var wantsTexts = false
         val sentApps = mutableSetOf<String>()
+        /** What this phone asked the Mac to do and hasn't heard back about. */
+        val questions = ConcurrentHashMap<String, CompletableFuture<Boolean>>()
+        @Volatile var isClosed = false
     }
 
     private val nsd = listener.getSystemService(NsdManager::class.java)
     /** All sending happens here, one message at a time. */
     private val sender = Executors.newSingleThreadScheduledExecutor()
+    /** One file at a time, away from [sender] so that calls and messages pass between the pieces. */
+    private val outgoing = Executors.newSingleThreadExecutor()
     private val updatePending = AtomicBoolean()
     private val contactsPending = AtomicBoolean()
     private val textsPending = AtomicBoolean()
@@ -41,47 +56,83 @@ class LinkServer(private val listener: RelayListener) {
 
     val isMacConnected get() = client != null
 
-    private val registration = object : NsdManager.RegistrationListener {
+    @Volatile private var registration: NsdManager.RegistrationListener? = null
+
+    private inner class Registration(private val port: Int) : NsdManager.RegistrationListener {
         override fun onServiceRegistered(info: NsdServiceInfo) {}
-        override fun onRegistrationFailed(info: NsdServiceInfo, error: Int) {}
+        override fun onRegistrationFailed(info: NsdServiceInfo, error: Int) {
+            runCatching { sender.schedule({ if (!stopped && registration === this) announce(port) }, 30, TimeUnit.SECONDS) }
+        }
         override fun onServiceUnregistered(info: NsdServiceInfo) {}
         override fun onUnregistrationFailed(info: NsdServiceInfo, error: Int) {}
     }
 
     fun start() {
         thread(name = "relay-server") {
-            try {
-                val server = Pairing.sslContext().serverSocketFactory.createServerSocket(0)
-                serverSocket = server
-                if (stopped) return@thread server.close()
-                nsd.registerService(NsdServiceInfo().apply {
-                    serviceName = "Relay-" + Pairing.fingerprint().take(8)
-                    serviceType = "_relay._tcp"
-                    port = server.localPort
-                }, NsdManager.PROTOCOL_DNS_SD, registration)
-                while (!stopped) {
-                    val socket = server.accept()
-                    if (!openConnections.tryAcquire()) { socket.close(); continue }
-                    thread(name = "relay-client") {
-                        try { serve(socket) } catch (_: Exception) {} finally {
-                            openConnections.release()
-                            runCatching { socket.close() }
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-                // Closing the socket in stop() ends up here.
+            while (!stopped) {
+                // Closing the socket in stop() ends this. After any other problem it starts again.
+                runCatching { listen() }
+                runCatching { serverSocket?.close() }
+                hide()
+                if (!stopped) Thread.sleep(5_000)
             }
         }
     }
 
+    private fun listen() {
+        val server = open()
+        serverSocket = server
+        if (stopped) return
+        // The Mac can also use the phone's last address, so this isn't worth stopping for.
+        runCatching { announce(server.localPort) }
+        while (!stopped) {
+            val socket = server.accept()
+            if (!openConnections.tryAcquire()) { socket.close(); continue }
+            thread(name = "relay-client") {
+                try { serve(socket) } catch (_: Exception) {} finally {
+                    openConnections.release()
+                    runCatching { socket.close() }
+                }
+            }
+        }
+    }
+
+    /** Always the same port if possible, so the Mac can connect without looking for it. */
+    private fun open(): ServerSocket {
+        val factory = Pairing.sslContext().serverSocketFactory
+        repeat(3) {
+            runCatching { return factory.createServerSocket(USUAL_PORT) }
+            // The previous server may still be closing.
+            Thread.sleep(300)
+        }
+        return factory.createServerSocket(0)
+    }
+
+    private fun announce(port: Int) {
+        val new = Registration(port)
+        registration = new
+        nsd.registerService(NsdServiceInfo().apply {
+            serviceName = "Relay-" + Pairing.fingerprint().take(8)
+            serviceType = "_relay._tcp"
+            this.port = port
+        }, NsdManager.PROTOCOL_DNS_SD, new)
+    }
+
+    private fun hide() {
+        registration?.let { runCatching { nsd.unregisterService(it) } }
+        registration = null
+    }
+
     fun stop() {
         stopped = true
-        runCatching { nsd.unregisterService(registration) }
-        runCatching { serverSocket?.close() }
-        runCatching { client?.socket?.close() }
+        hide()
+        val sockets = listOfNotNull(serverSocket, client?.socket)
         client = null
+        // Saying goodbye to the Mac uses the network, which Android forbids on the screen's thread.
+        thread(name = "relay-stop") { sockets.forEach { runCatching { it.close() } } }.join(1_000)
         sender.shutdownNow()
+        // Files still waiting fail by themselves, which also closes them.
+        outgoing.shutdown()
     }
 
     /** Groups bursts of changes into one update. */
@@ -107,6 +158,62 @@ class LinkServer(private val listener: RelayListener) {
         val me = client ?: return false
         send(me, JSONObject().put("type", "link").put("link", link))
         return true
+    }
+
+    fun copyOnMac(text: String, done: (Boolean) -> Unit) = inTurn({ done(false) }) { me ->
+        done(ask(me, JSONObject().put("type", "clipboard").put("text", text)))
+    }
+
+    /** Reports how many of the files the Mac has saved. */
+    fun sendFiles(files: List<OutgoingFile>, done: (Int) -> Unit) = inTurn({
+        files.forEach { runCatching { it.stream.close() } }
+        done(0)
+    }) { me ->
+        done(files.count { file -> runCatching { file.stream.use { sendFile(me, file.name, it) } }.getOrDefault(false) })
+    }
+
+    private fun inTurn(failed: () -> Unit, action: (Client) -> Unit) {
+        val me = client ?: return failed()
+        runCatching { outgoing.execute { action(me) } }.onFailure { failed() }
+    }
+
+    private fun sendFile(me: Client, name: String, stream: InputStream): Boolean {
+        val id = UUID.randomUUID().toString()
+        fun message(type: String) = JSONObject().put("type", type).put("file", id)
+        if (!ask(me, message("fileStart").put("name", name))) return false
+        var isSaved = false
+        try {
+            val buffer = ByteArray(CHUNK)
+            var size = 0L
+            while (true) {
+                val count = stream.readNBytes(buffer, 0, CHUNK)
+                if (count == 0) break
+                val data = Base64.encodeToString(buffer, 0, count, Base64.NO_WRAP)
+                if (!ask(me, message("fileChunk").put("data", data))) return false
+                size += count
+            }
+            // The first time, macOS asks whether Relay may use Downloads.
+            isSaved = ask(me, message("fileEnd").put("size", size), seconds = 120)
+            return isSaved
+        } finally {
+            if (!isSaved) send(me, message("fileCancel"))
+        }
+    }
+
+    /** Waits for the Mac's answer. False if it refused, didn't answer or disconnected. */
+    private fun ask(me: Client, message: JSONObject, seconds: Long = 30): Boolean {
+        val id = UUID.randomUUID().toString()
+        val answer = CompletableFuture<Boolean>()
+        me.questions[id] = answer
+        return try {
+            if (me.isClosed) return false
+            send(me, message.put("id", id))
+            answer.get(seconds, TimeUnit.SECONDS)
+        } catch (_: Exception) {
+            false
+        } finally {
+            me.questions.remove(id)
+        }
     }
 
     fun callMissed(number: String) {
@@ -140,9 +247,11 @@ class LinkServer(private val listener: RelayListener) {
         client?.let { old -> runCatching { old.socket.close() } }
         client = me
         sender.execute { sendCalls(me); sendStatus(me); sendContacts(me) }
+        var incoming: IncomingFile? = null
+        fun incoming(message: JSONObject) = incoming?.takeIf { it.id == message.getString("file") }
         try {
             while (!stopped) {
-                val message = JSONObject(readLine(input) ?: break)
+                val message = JSONObject(readLine(input, limit = 1_000_000) ?: break)
                 when (message.optString("type")) {
                     "choose" -> {
                         val apps = message.getJSONArray("apps")
@@ -163,7 +272,38 @@ class LinkServer(private val listener: RelayListener) {
                         if (message.getBoolean("on")) Alerts.ring(listener) else { Alerts.stopRinging(listener); null }
                     })
                     "link" -> confirm(me, message, attempt { Alerts.showLink(listener, message.getString("link")) })
+                    "clipboard" -> confirm(me, message, attempt {
+                        copy(message.getString("text"), message.optBoolean("secret"))
+                        null
+                    })
+                    "fileStart" -> confirm(me, message, saving {
+                        incoming?.discard()
+                        incoming = null
+                        incoming = IncomingFile(listener, message.getString("file"), message.getString("name"))
+                    })
+                    "fileChunk" -> confirm(me, message, saving {
+                        incoming(message)!!.add(Base64.decode(message.getString("data"), Base64.DEFAULT))
+                    })
+                    "fileEnd" -> confirm(me, message, saving {
+                        incoming(message)!!.finish(message.getLong("size"))
+                        incoming = null
+                    })
+                    "fileCancel" -> if (incoming(message) != null) { incoming?.discard(); incoming = null }
+                    "done" -> me.questions.remove(message.getString("id"))?.complete(message.isNull("error"))
                     "mute" -> confirm(me, message, attempt { CallService.setMuted(message.getBoolean("on")) })
+                    "hold" -> confirm(me, message, attempt {
+                        CallService.setHold(message.getString("call"), message.getBoolean("on"))
+                    })
+                    "tone" -> confirm(me, message, attempt {
+                        CallService.playTone(message.getString("call"), message.getString("key"))
+                    })
+                    "output" -> {
+                        val error = attempt {
+                            CallService.setOutput(message.getString("output")) { confirm(me, message, it) }
+                            null
+                        }
+                        if (error != null) confirm(me, message, error)
+                    }
                     "speaker" -> {
                         val error = attempt {
                             CallService.setSpeaker(message.getBoolean("on")) { confirm(me, message, it) }
@@ -188,6 +328,9 @@ class LinkServer(private val listener: RelayListener) {
             }
         } finally {
             if (client === me) client = null
+            incoming?.discard()
+            me.isClosed = true
+            me.questions.values.forEach { it.complete(false) }
         }
     }
 
@@ -236,6 +379,17 @@ class LinkServer(private val listener: RelayListener) {
 
     private fun attempt(action: () -> String?): String? = try { action() } catch (_: Exception) { "commandFailed" }
 
+    private fun saving(action: () -> Unit): String? = try { action(); null } catch (_: Exception) { "fileNotSaved" }
+
+    /** Android lets background apps write to the clipboard, but not read it. */
+    private fun copy(text: String, isSecret: Boolean) {
+        val clip = ClipData.newPlainText("From your Mac", text)
+        // Keeps passwords out of the preview Android shows.
+        if (isSecret) clip.description.extras =
+            PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+        listener.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+    }
+
     private fun confirm(to: Client, request: JSONObject, error: String?) =
         send(to, JSONObject().put("type", "done").put("id", request.getString("id"))
             .put("error", error ?: JSONObject.NULL))
@@ -251,13 +405,13 @@ class LinkServer(private val listener: RelayListener) {
         to.socket.getOutputStream().apply { write((line + "\n").toByteArray()); flush() }
     }
 
-    private fun readLine(input: InputStream): String? {
+    private fun readLine(input: InputStream, limit: Int = 65_536): String? {
         val line = java.io.ByteArrayOutputStream()
         while (true) {
             val byte = input.read()
             if (byte == -1) return null
             if (byte == '\n'.code) return line.toString(Charsets.UTF_8)
-            check(line.size() < 65_536) { "Message too long" }
+            check(line.size() < limit) { "Message too long" }
             line.write(byte)
         }
     }

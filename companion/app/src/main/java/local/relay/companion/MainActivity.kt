@@ -14,13 +14,20 @@ import android.provider.Settings
 import android.telecom.TelecomManager
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import kotlin.concurrent.thread
 
 /** The setup screen. Relay does its work in RelayListener, so this can stay closed. */
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var access: Button
+    private lateinit var scan: Button
     private lateinit var battery: Button
+    private var isPairing = false
     private lateinit var calls: Button
     private lateinit var texts: Button
     private lateinit var alerts: Button
@@ -44,6 +51,7 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
                 Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, component().flattenToString()))
         }
+        scan = button { scan() }
         battery = button {
             startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         }
@@ -52,7 +60,7 @@ class MainActivity : Activity() {
         alerts = button { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 3) }
         unpair = button {
             AlertDialog.Builder(this)
-                .setMessage("Your Mac will disconnect. To connect again, you'll need Wireless debugging or a USB cable.")
+                .setMessage("Your Mac will disconnect. To connect again, scan a new code on it.")
                 .setNegativeButton("Keep paired", null)
                 .setPositiveButton("Unpair") { _, _ ->
                     Pairing.unpair(this)
@@ -61,14 +69,18 @@ class MainActivity : Activity() {
                 }
                 .show()
         }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        // Scrolls, so that large text can't push the last buttons off the screen.
+        setContentView(ScrollView(this).apply {
             setOnApplyWindowInsetsListener { view, insets ->
                 val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
                 view.setPadding(padding, bars.top + padding, padding, bars.bottom + padding)
                 insets
             }
-            listOf<android.view.View>(status, access, battery, calls, texts, alerts, unpair).forEach { addView(it) }
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                listOf<android.view.View>(status, access, scan, battery, calls, texts, alerts, unpair)
+                    .forEach { addView(it) }
+            })
         })
     }
 
@@ -87,6 +99,35 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun scan() {
+        val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+        GmsBarcodeScanning.getClient(this, options).startScan()
+            .addOnSuccessListener { pair(it.rawValue.orEmpty()) }
+            .addOnFailureListener {
+                tell("The scanner isn't ready yet. Android may still be downloading it, so try again in a minute.")
+            }
+    }
+
+    private fun pair(code: String) {
+        if (isPairing) return
+        isPairing = true
+        update()
+        val app = applicationContext
+        thread(name = "relay-pair") {
+            val problem = CodePairing.pair(app, code)
+            runOnUiThread {
+                isPairing = false
+                update()
+                if (problem != null) tell(problem)
+            }
+        }
+    }
+
+    private fun tell(message: String) {
+        if (isFinishing || isDestroyed) return
+        AlertDialog.Builder(this).setMessage(message).setPositiveButton("OK", null).show()
+    }
+
     private fun button(action: () -> Unit) = Button(this).apply { setOnClickListener { action() } }
 
     private fun hasAll(permissions: Array<String>) =
@@ -103,12 +144,18 @@ class MainActivity : Activity() {
         val hasCallControl = getSystemService(TelecomManager::class.java).hasManageOngoingCallsPermission()
         status.text = when {
             !hasAccess -> "Turn on notification access so Relay can show and reply to notifications on your Mac."
-            !paired -> "On your Mac, open Relay and click Pair phone."
-            !hasCallControl -> "To use calls, connect through adb and click Pair again on your Mac."
+            !paired -> "On your Mac, open Relay and click Pair phone. Then scan the code it shows."
+            !hasCallControl -> "To use calls, connect a USB cable to your Mac once and click Allow calls there."
             RelayListener.current?.isMacConnected == true -> "Connected to your Mac."
             else -> "Paired. Waiting for your Mac on this Wi-Fi."
         }
         access.text = if (hasAccess) "Notification access: on" else "1. Turn on notification access"
+        scan.text = when {
+            isPairing -> "Pairing…"
+            paired -> "Scan a new code"
+            else -> "Scan the code on your Mac"
+        }
+        scan.isEnabled = hasAccess && !isPairing
         battery.text = if (inBackground) "Runs in background: on" else "2. Allow running in background"
         battery.isEnabled = !inBackground
         calls.text = if (hasCalls) "Calls and contacts: on" else "3. Allow calls and contacts"
@@ -118,7 +165,7 @@ class MainActivity : Activity() {
         val hasAlerts = Alerts.isAllowed(this)
         alerts.text = if (hasAlerts) "Links and Ring my phone: on" else "5. Allow links and Ring my phone"
         alerts.isEnabled = !hasAlerts
-        unpair.text = "Unpair this Mac"
+        unpair.text = if (paired) "Unpair this Mac" else "Not paired with a Mac"
         unpair.isEnabled = paired
     }
 }
