@@ -25,8 +25,10 @@ struct OpenAtLoginToggle: View {
                     .controlSize(.small)
             }
         }
-        // Picks up changes made in System Settings each time the menu opens.
-        .onAppear { status = SMAppService.mainApp.status }
+        // Picks up changes made in System Settings when you come back.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            status = SMAppService.mainApp.status
+        }
     }
 
     private var hint: String? {

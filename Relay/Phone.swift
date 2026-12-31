@@ -44,6 +44,11 @@ enum RelayError: String, Error {
     case textUnconfirmed
     case audioNotChanged
     case holdNotChanged
+    case soundHelperMissing
+    case soundHelperFailed
+    case soundRefused
+    case microphoneNotAllowed
+    case macSoundFailed
     case notAWebLink
     case alertsNotAllowed
     case nothingToCopy
@@ -70,7 +75,7 @@ enum RelayError: String, Error {
         case .cableNotAllowed:
             "Unlock the phone and tap Allow on “Allow USB debugging?”, then try again."
         case .adbMissing:
-            "This one step needs adb. In Terminal, run: brew install --cask android-platform-tools"
+            "This needs adb. In Terminal, run: brew install --cask android-platform-tools"
         case .notPaired:
             "Click Pair phone to connect your phone."
         case .phoneNotFound:
@@ -95,6 +100,16 @@ enum RelayError: String, Error {
             "The phone couldn't switch the sound. Use the phone's call screen."
         case .holdNotChanged:
             "This call can't be put on hold right now."
+        case .soundHelperMissing:
+            "Connect a USB cable or turn on Wireless debugging, then try again. This is needed once after each phone restart."
+        case .soundHelperFailed:
+            "Relay's sound helper didn't start on the phone. Try again, or restart the phone."
+        case .soundRefused:
+            "The phone didn't hand over the call's sound. Keep talking on the phone."
+        case .microphoneNotAllowed:
+            "Allow Relay to use the microphone in System Settings > Privacy & Security > Microphone."
+        case .macSoundFailed:
+            "This Mac couldn't start its microphone or speakers. Keep talking on the phone."
         case .notAWebLink:
             "Copy a web link first. It should start with https:// or http://."
         case .alertsNotAllowed:

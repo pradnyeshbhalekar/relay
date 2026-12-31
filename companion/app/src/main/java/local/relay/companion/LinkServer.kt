@@ -36,6 +36,7 @@ class LinkServer(private val listener: RelayListener) {
         /** Texts are only sent while the Messages tab is open on the Mac. */
         var wantsTexts = false
         val sentApps = mutableSetOf<String>()
+        @Volatile var mac: MacInfo? = null
         /** What this phone asked the Mac to do and hasn't heard back about. */
         val questions = ConcurrentHashMap<String, CompletableFuture<Boolean>>()
         @Volatile var isClosed = false
@@ -55,6 +56,7 @@ class LinkServer(private val listener: RelayListener) {
     @Volatile private var stopped = false
 
     val isMacConnected get() = client != null
+    val mac get() = client?.mac
 
     @Volatile private var registration: NsdManager.RegistrationListener? = null
 
@@ -100,7 +102,7 @@ class LinkServer(private val listener: RelayListener) {
     /** Always the same port if possible, so the Mac can connect without looking for it. */
     private fun open(): ServerSocket {
         val factory = Pairing.sslContext().serverSocketFactory
-        repeat(3) {
+        repeat(10) {
             runCatching { return factory.createServerSocket(USUAL_PORT) }
             // The previous server may still be closing.
             Thread.sleep(300)
@@ -161,7 +163,15 @@ class LinkServer(private val listener: RelayListener) {
     }
 
     fun copyOnMac(text: String, done: (Boolean) -> Unit) = inTurn({ done(false) }) { me ->
-        done(ask(me, JSONObject().put("type", "clipboard").put("text", text)))
+        val isDone = ask(me, JSONObject().put("type", "clipboard").put("text", text))
+        if (isDone) Recent.add(listener, file = null, isFromMac = false)
+        done(isDone)
+    }
+
+    /** Doesn't wait its turn, because a big file could be on its way. */
+    fun ringMac(isOn: Boolean, done: (Boolean) -> Unit) {
+        val me = client?.takeIf { it.mac?.canRing == true } ?: return done(false)
+        thread(name = "relay-ring") { done(ask(me, JSONObject().put("type", "ringMac").put("on", isOn), seconds = 10)) }
     }
 
     /** Reports how many of the files the Mac has saved. */
@@ -169,7 +179,10 @@ class LinkServer(private val listener: RelayListener) {
         files.forEach { runCatching { it.stream.close() } }
         done(0)
     }) { me ->
-        done(files.count { file -> runCatching { file.stream.use { sendFile(me, file.name, it) } }.getOrDefault(false) })
+        done(files.count { file ->
+            runCatching { file.stream.use { sendFile(me, file.name, it) } }.getOrDefault(false)
+                .also { if (it) Recent.add(listener, file.name, isFromMac = false) }
+        })
     }
 
     private fun inTurn(failed: () -> Unit, action: (Client) -> Unit) {
@@ -243,11 +256,15 @@ class LinkServer(private val listener: RelayListener) {
 
         // The Mac checks in every 20 seconds.
         socket.soTimeout = 60_000
+        // Call sound is many small messages that mustn't wait for each other.
+        socket.tcpNoDelay = true
         val me = Client(socket)
         client?.let { old -> runCatching { old.socket.close() } }
         client = me
         sender.execute { sendCalls(me); sendStatus(me); sendContacts(me) }
         var incoming: IncomingFile? = null
+        var sound: CallSound? = null
+        var soundSession = ""
         fun incoming(message: JSONObject) = incoming?.takeIf { it.id == message.getString("file") }
         try {
             while (!stopped) {
@@ -274,6 +291,7 @@ class LinkServer(private val listener: RelayListener) {
                     "link" -> confirm(me, message, attempt { Alerts.showLink(listener, message.getString("link")) })
                     "clipboard" -> confirm(me, message, attempt {
                         copy(message.getString("text"), message.optBoolean("secret"))
+                        Recent.add(listener, file = null, isFromMac = true)
                         null
                     })
                     "fileStart" -> confirm(me, message, saving {
@@ -285,11 +303,35 @@ class LinkServer(private val listener: RelayListener) {
                         incoming(message)!!.add(Base64.decode(message.getString("data"), Base64.DEFAULT))
                     })
                     "fileEnd" -> confirm(me, message, saving {
-                        incoming(message)!!.finish(message.getLong("size"))
+                        val file = incoming(message)!!
+                        file.finish(message.getLong("size"))
                         incoming = null
+                        Recent.add(listener, file.name, isFromMac = true)
                     })
                     "fileCancel" -> if (incoming(message) != null) { incoming?.discard(); incoming = null }
                     "done" -> me.questions.remove(message.getString("id"))?.complete(message.isNull("error"))
+                    "soundSecret" -> confirm(me, message, attempt {
+                        CallSound.saveSecret(listener, message.getString("secret"))
+                    })
+                    "soundStart" -> {
+                        val session = message.getString("session")
+                        soundSession = session
+                        sound?.stop()
+                        sound = null
+                        confirm(me, message, try {
+                            sound = CallSound.start(listener, onSound = {
+                                send(me, JSONObject().put("type", "sound")
+                                    .put("data", Base64.encodeToString(it, Base64.NO_WRAP)))
+                            }, onEnd = { send(me, JSONObject().put("type", "soundEnded").put("session", session)) })
+                            null
+                        } catch (_: CallSound.NoHelper) {
+                            "soundHelperMissing"
+                        } catch (_: Exception) {
+                            "soundRefused"
+                        })
+                    }
+                    "sound" -> sound?.play(Base64.decode(message.getString("data"), Base64.DEFAULT))
+                    "soundStop" -> if (message.getString("session") == soundSession) { sound?.stop(); sound = null }
                     "mute" -> confirm(me, message, attempt { CallService.setMuted(message.getBoolean("on")) })
                     "hold" -> confirm(me, message, attempt {
                         CallService.setHold(message.getString("call"), message.getBoolean("on"))
@@ -322,6 +364,7 @@ class LinkServer(private val listener: RelayListener) {
                         // Otherwise the network's answer is passed on when it comes.
                         if (error != null) confirm(me, message, error)
                     }
+                    "mac" -> me.mac = MacInfo.from(message)
                     "contacts" -> sender.execute { me.lastContacts = ""; sendContacts(me) }
                     "ping" -> send(me, JSONObject().put("type", "pong"))
                 }
@@ -329,6 +372,7 @@ class LinkServer(private val listener: RelayListener) {
         } finally {
             if (client === me) client = null
             incoming?.discard()
+            sound?.stop()
             me.isClosed = true
             me.questions.values.forEach { it.complete(false) }
         }

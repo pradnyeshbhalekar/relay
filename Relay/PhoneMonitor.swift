@@ -25,12 +25,14 @@ final class PhoneMonitor {
     /// Called with the name or number of a caller you missed, or nil if it was hidden.
     @ObservationIgnored var onMissedCall: (_ caller: String?) -> Void = { _ in }
     @ObservationIgnored private let companion: Companion
+    let sound: MacSound
     @ObservationIgnored private var clearResult: Task<Void, Never>?
     @ObservationIgnored private var clearSent: Task<Void, Never>?
     @ObservationIgnored private var activity: (any NSObjectProtocol)?
 
-    init(companion: Companion) {
+    init(companion: Companion, sound: MacSound? = nil) {
         self.companion = companion
+        self.sound = sound ?? MacSound(companion: companion)
         companion.onCalls = { [weak self] in self?.refresh() }
         companion.onContacts = { [weak self] in
             self?.contacts = $0 ?? []
@@ -210,6 +212,7 @@ final class PhoneMonitor {
             }
         }
         if callState == .ringing { actionError = nil }
+        if callState != .onCall { sound.callEnded() }
         onCallChanged(previous, callState)
         if callState != .calling { dialedHere = false }
     }

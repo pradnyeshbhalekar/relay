@@ -13,7 +13,7 @@ import java.io.OutputStream
 /** A file from the Mac on its way to Downloads. Other apps can't see it until it's complete. */
 class IncomingFile(private val context: Context, val id: String, name: String) {
     private val resolver = context.contentResolver
-    private val name = name.replace(Regex("[/\\\\\\p{Cntrl}]"), "_").trimStart('.').ifBlank { "File" }
+    val name = name.replace(Regex("[/\\\\\\p{Cntrl}]"), "_").trimStart('.').ifBlank { "File" }
     val type = MimeTypeMap.getSingleton()
         .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
     private val uri: Uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {

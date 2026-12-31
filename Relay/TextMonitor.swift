@@ -17,7 +17,7 @@ struct TextChat: Decodable, Identifiable, Equatable, Sendable {
     let messages: [Message]
 }
 
-/// Holds the texts shown in the Messages tab, and sends new ones.
+/// Holds the texts shown on the Messages page, and sends new ones.
 @MainActor @Observable
 final class TextMonitor {
     /// Who the open conversation is with.
@@ -37,12 +37,15 @@ final class TextMonitor {
     private(set) var loadError: RelayError?
     private(set) var sendError: RelayError?
     private(set) var isSending = false
-    var isTabOpen = false {
-        didSet { if isTabOpen != oldValue { companion.wantsTexts = isTabOpen } }
+    /// How many views show texts right now. Counted, because a new one can appear before the old one goes.
+    var viewers = 0 {
+        didSet { companion.wantsTexts = viewers > 0 }
     }
     var target: Target? {
         didSet { if target != oldValue { sendError = nil } }
     }
+    /// True when a conversation was opened to write something, rather than by moving through the list.
+    @ObservationIgnored var wantsTyping = false
     /// One draft per person, so a draft can't end up with someone else.
     private var drafts: [String: String] = [:]
 
@@ -58,14 +61,15 @@ final class TextMonitor {
         set { if let target { drafts[target.id] = newValue } }
     }
 
-    var openMessages: [TextChat.Message] {
-        guard let target else { return [] }
-        let match = chats.first { $0.numbers == target.numbers } ?? chats.first {
+    var openChat: TextChat? {
+        guard let target else { return nil }
+        return chats.first { $0.numbers == target.numbers } ?? chats.first {
             guard let number = target.number, $0.numbers.count == 1 else { return false }
             return PhoneNumber.isSameNumber($0.numbers[0], number)
         }
-        return match?.messages ?? []
     }
+
+    var openMessages: [TextChat.Message] { openChat?.messages ?? [] }
 
     var canSend: Bool {
         companion.state == .connected && !isSending && target?.number != nil

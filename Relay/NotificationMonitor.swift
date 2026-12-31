@@ -9,12 +9,15 @@ final class NotificationMonitor {
     private(set) var chosenApps: Set<String>
     private(set) var knownApps: Set<String> = []
     private(set) var isAllowed = true
+    /// What's on the phone now from the chosen apps, newest first. In memory only.
+    private(set) var current: [PhoneNotification] = []
 
     @ObservationIgnored var onNew: @MainActor (PhoneNotification) -> Void = NotificationMonitor.showOnMac
     /// Called when a notification has gone from the phone, with the ones that are still there.
     @ObservationIgnored var onCleared: @MainActor (_ remaining: Set<String>, _ apps: Set<String>) -> Void =
         NotificationMonitor.clearOnMac
     @ObservationIgnored let companion: Companion
+    @ObservationIgnored let replies: Replies
     @ObservationIgnored private let defaults: UserDefaults
     /// What was already seen for each app. An app that isn't here hasn't been checked yet.
     @ObservationIgnored private var seen: [String: Set<String>] = [:]
@@ -29,6 +32,7 @@ final class NotificationMonitor {
 
     init(companion: Companion, defaults: UserDefaults = .standard) {
         self.companion = companion
+        replies = Replies(companion: companion)
         self.defaults = defaults
         chosenApps = Set(defaults.stringArray(forKey: Self.savedKey) ?? AppStyle.startingApps)
         companion.chosenApps = chosenApps
@@ -36,7 +40,7 @@ final class NotificationMonitor {
         companion.onApp = { AppStyle.learn($0, name: $1, icon: $2) }
     }
 
-    /// Apps to list in the menu, by name.
+    /// Apps to list in Settings, by name.
     var listedApps: [String] {
         knownApps.union(chosenApps).union(AppStyle.startingApps).subtracting(Self.hiddenApps)
             .sorted { AppStyle.name(of: $0).localizedStandardCompare(AppStyle.name(of: $1)) == .orderedAscending }
@@ -46,6 +50,7 @@ final class NotificationMonitor {
         if isOn { chosenApps.insert(app) } else { chosenApps.remove(app) }
         // Starts fresh, so turning an app on doesn't show its old notifications.
         seen[app] = nil
+        if !isOn { current.removeAll { $0.app == app } }
         defaults.set(chosenApps.sorted(), forKey: Self.savedKey)
         companion.chosenApps = chosenApps
     }
@@ -68,6 +73,9 @@ final class NotificationMonitor {
         // Believing that would clear everything here, then show it all again as new.
         if snapshot.apps.isEmpty && apps.contains(where: { seen[$0] != nil }) { return }
         clearGone(from: snapshot, apps: apps)
+        let showing = snapshot.notifications.filter { apps.contains($0.app) && $0.isWorthShowing }
+            .sorted { (Double($0.when) ?? 0) > (Double($1.when) ?? 0) }
+        if showing != current { current = showing }
 
         for app in apps {
             let current = snapshot.notifications.filter { $0.app == app && $0.isWorthShowing }
@@ -250,9 +258,12 @@ enum AppStyle {
     ]
 
     private static var learned: [String: (name: String, icon: Data?)] = [:]
+    /// Drawing an icon each time a page changes would be slow.
+    private static var images: [String: NSImage] = [:]
 
     static func learn(_ app: String, name: String, icon: Data?) {
         learned[app] = (name, icon)
+        images[app] = nil
     }
 
     static func name(of app: String) -> String {
@@ -265,7 +276,10 @@ enum AppStyle {
     }
 
     static func image(for app: String) -> NSImage? {
-        (learned[app]?.icon ?? drawIcon(for: app)).flatMap(NSImage.init(data:))
+        if let image = images[app] { return image }
+        let image = (learned[app]?.icon ?? drawIcon(for: app)).flatMap(NSImage.init(data:))
+        images[app] = image
+        return image
     }
 
     /// Saves the icon as a file, which macOS takes over when the notification is shown.

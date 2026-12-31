@@ -9,6 +9,20 @@ struct CompanionPairing: Codable, Equatable, Sendable {
     let fingerprint: String
     /// Where the phone was last reached, for networks that block Bonjour.
     var host: String?
+    /// Its address on Tailscale, for when the two aren't on the same network.
+    var away: String?
+    /// What the phone calls itself, such as "Pixel 10a". Decides which picture to show.
+    var model: String?
+}
+
+/// Tailscale connects your own devices to each other, wherever they are.
+enum Tailscale {
+    static func isAddress(_ text: String) -> Bool {
+        guard let bytes = IPv4Address(text)?.rawValue, bytes.count == 4 else { return false }
+        return bytes[bytes.startIndex] == 100 && bytes[bytes.startIndex + 1] & 0xC0 == 64
+    }
+
+    static var isOnMac: Bool { QRPairing.addresses(on: ["utun"]).contains(where: isAddress) }
 }
 
 /// A call reported by the companion app.
@@ -54,6 +68,9 @@ struct PhoneInfo: Equatable, Sendable {
     let isRinging: Bool
     /// False if the phone has an older companion app, without clipboard and files.
     var canShare = false
+    var hasTailscale = false
+    /// True on mobile data, or a hotspot that counts as it.
+    var isMetered = false
 }
 
 enum WebLink {
@@ -103,6 +120,21 @@ final class Companion {
     }
 
     private(set) var state = State.notPaired
+    /// Known from the last connection, so also while the phone is away.
+    private(set) var phoneModel: String?
+    /// Connected through Tailscale instead of the home network.
+    private(set) var isAway = false
+    /// Off until you turn it on in the menu.
+    var usesAway = UserDefaults.standard.bool(forKey: "usesAway") {
+        didSet {
+            guard usesAway != oldValue else { return }
+            UserDefaults.standard.set(usesAway, forKey: "usesAway")
+            if isAway || state == .searching {
+                disconnect()
+                connect()
+            }
+        }
+    }
     private(set) var isAllowingCalls = false
     private(set) var setupError: RelayError?
     /// Nil while disconnected, or if the phone doesn't let Relay control calls.
@@ -120,12 +152,23 @@ final class Companion {
     @ObservationIgnored var onCalls: () -> Void = {}
     @ObservationIgnored var onInfo: (PhoneInfo) -> Void = { _ in }
     @ObservationIgnored var onLink: (URL) -> Void = { _ in }
+    /// 20 ms of the other person's voice, while the call's sound is on this Mac.
+    @ObservationIgnored var onSound: (Data) -> Void = { _ in }
+    @ObservationIgnored var onSoundEnded: (_ session: String) -> Void = { _ in }
     @ObservationIgnored var onClipboard: (String) -> Void = { _ in }
     /// Called with a file from the phone, once it's in Downloads.
     @ObservationIgnored var onFile: (URL) -> Void = { _ in }
     @ObservationIgnored var onFileProblem: (_ name: String, RelayError) -> Void = { _, _ in }
     @ObservationIgnored var downloads = URL.downloadsDirectory
     @ObservationIgnored var onMissedCall: (_ number: String) -> Void = { _ in }
+    /// The phone wants this Mac to start or stop ringing. Returns the reason if it can't.
+    @ObservationIgnored var onRingMac: (_ isOn: Bool) -> RelayError? = { _ in .commandFailed }
+    @ObservationIgnored var onDisconnected: () -> Void = {}
+    /// What the phone shows about this Mac. Nothing is sent while this gives nil.
+    @ObservationIgnored var macDetails: () -> MacDetails? = { nil }
+    @ObservationIgnored var isMacRinging = false {
+        didSet { if isMacRinging != oldValue { sendDetails() } }
+    }
     @ObservationIgnored var onContacts: ([Contact]?) -> Void = { _ in }
     @ObservationIgnored var onTexts: (Result<[TextChat], RelayError>) -> Void = { _ in }
     /// The phone only sends texts while this is on.
@@ -143,8 +186,14 @@ final class Companion {
     @ObservationIgnored private var connection: NWConnection?
     /// The port the phone uses unless something else has taken it.
     @ObservationIgnored var usualPort: NWEndpoint.Port = 47110
-    @ObservationIgnored private var attempts = 0
+    @ObservationIgnored private var attempts: [NWConnection] = []
+    @ObservationIgnored private var attemptsBegan = Date.distantPast
+    @ObservationIgnored private var awayPlace: NWEndpoint?
+    @ObservationIgnored var isAwayAddress = Tailscale.isAddress
+    /// How often to look for the phone at home while connected through Tailscale, in seconds.
+    @ObservationIgnored var homeCheck = 30.0
     @ObservationIgnored private var pathMonitor: NWPathMonitor?
+    @ObservationIgnored private var sentDetails: MacDetails?
     @ObservationIgnored private var received = Data()
     @ObservationIgnored private var lastHeard = Date.now
     @ObservationIgnored private var upkeep: Task<Void, Never>?
@@ -154,6 +203,7 @@ final class Companion {
     init(file: URL = .applicationSupportDirectory.appending(path: "Relay/companion.json")) {
         self.file = file
         pairing = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(CompanionPairing.self, from: $0) }
+        phoneModel = pairing?.model
     }
 
     func start() {
@@ -180,7 +230,7 @@ final class Companion {
         setupError = nil
         Task {
             do {
-                try await USBSetup.allowCalls()
+                try await PhoneSetup.allowCalls()
                 // The phone looks again at what it may do when the Mac connects.
                 disconnect()
                 connect()
@@ -196,6 +246,7 @@ final class Companion {
         try save(new)
         disconnect()
         pairing = new
+        phoneModel = new.model
         endpoint = nil
         setupError = nil
         start()
@@ -205,9 +256,12 @@ final class Companion {
     func checkConnection() {
         guard pairing != nil else { return }
         guard state == .connected, let current = connection else {
+            // Several network changes can come at once, and shouldn't keep cutting off a new attempt.
+            guard attempts.isEmpty || Date.now.timeIntervalSince(attemptsBegan) > 2 else { return }
             disconnect()
             return connect()
         }
+        lookForHome()
         let asked = Date.now
         send(["type": "ping"])
         Task {
@@ -274,6 +328,11 @@ final class Companion {
     func setHold(_ isOn: Bool, call: String) async throws { try await callRequest("hold", ["call": call, "on": isOn]) }
     func setOutput(_ id: String) async throws { try await callRequest("output", ["output": id]) }
     func sendTone(_ key: String, call: String) async throws { try await callRequest("tone", ["call": call, "key": key]) }
+
+    func startSound(_ session: String) async throws { try await callRequest("soundStart", ["session": session]) }
+    func stopSound(_ session: String) { send(["type": "soundStop", "session": session]) }
+    func saveSoundSecret(_ secret: String) async throws { try await callRequest("soundSecret", ["secret": secret]) }
+    func sendSound(_ piece: Data) { send(["type": "sound", "data": piece.base64EncodedString()]) }
 
     func setRinging(_ isOn: Bool) async throws { try await callRequest("ring", ["on": isOn]) }
 
@@ -392,9 +451,20 @@ final class Companion {
         else { throw RelayError.commandFailed }
     }
 
-    private func rememberHost() {
-        guard var pairing, let host = connection?.remoteHost, host != pairing.host else { return }
-        pairing.host = host
+    /// The phone's own word is better than the address it was reached at, which can be a temporary one.
+    private func remember(home: String?, away: String?, model: String?) {
+        guard var pairing else { return }
+        if let home, IPv4Address(home) != nil {
+            pairing.host = home
+        } else if !isAway, let host = connection?.remoteHost {
+            pairing.host = host
+        }
+        // Kept while Tailscale is off, because it stays the same.
+        if let away, isAwayAddress(away) { pairing.away = away }
+        // An older phone app doesn't say.
+        if let model = model.map({ String($0.prefix(60)) }), !model.isEmpty { pairing.model = model }
+        phoneModel = pairing.model
+        guard pairing != self.pairing else { return }
         self.pairing = pairing
         try? save(pairing)
     }
@@ -419,29 +489,81 @@ final class Companion {
     private func found(_ results: Set<NWBrowser.Result>) {
         guard let pairing else { return }
         let wanted = "Relay-" + pairing.fingerprint.prefix(8)
+        let old = endpoint
         endpoint = results.map(\.endpoint).first {
             if case .service(let name, _, _, _) = $0 { return name.hasPrefix(wanted) }
             return false
         }
-        if connection == nil { connect() }
+        guard let endpoint else { return }
+        if isAway {
+            lookForHome()
+        } else if connection == nil {
+            if attempts.isEmpty { connect() } else if endpoint != old { attempt(endpoint, isAway: false) }
+        }
     }
 
     private func keepUp() {
         if browser == nil { startBrowser() }
+        if !attempts.isEmpty && Date.now.timeIntervalSince(attemptsBegan) > 10 { stopAttempts() }
         guard connection != nil else { return connect() }
         let silence = Date.now.timeIntervalSince(lastHeard)
-        if silence > 45 || (state != .connected && silence > 10) { return disconnect() }
-        if state == .connected && silence > 15 { send(["type": "ping"]) }
+        // Asks less often over mobile data, to save the phone's battery.
+        if silence > (isAway ? 50 : 25) || (state != .connected && silence > 10) {
+            disconnect()
+            return connect()
+        }
+        if state == .connected && silence > (isAway ? 25 : 10) { send(["type": "ping"]) }
+        if macDetails() != sentDetails { sendDetails() }
+        if isAway && Date.now.timeIntervalSince(attemptsBegan) > homeCheck { lookForHome() }
     }
 
+    /// Tries every place the phone could be at once, because any of them can be out of date and slow to fail.
     private func connect() {
-        guard connection == nil, let pairing else { return }
-        // Takes turns between what Bonjour found and the last known address, in case one is out of date.
-        let known = pairing.host.map { NWEndpoint.hostPort(host: .init($0), port: usualPort) }
-        let places = [endpoint, known].compactMap { $0 }
-        guard !places.isEmpty else { return }
-        let endpoint = places[attempts % places.count]
-        attempts += 1
+        guard connection == nil, attempts.isEmpty, let pairing else { return }
+        attemptsBegan = .now
+        awayPlace = usesAway ? pairing.away.map(place) : nil
+        attemptHome()
+        guard !attempts.isEmpty else { return attemptAway() }
+        // A head start, because home is faster.
+        let began = attemptsBegan
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if attemptsBegan == began { attemptAway() }
+        }
+    }
+
+    private func place(_ host: String) -> NWEndpoint { .hostPort(host: .init(host), port: usualPort) }
+
+    private func attemptHome() {
+        for home in [endpoint, pairing?.host.map(place)].compactMap({ $0 }) { attempt(home, isAway: false) }
+    }
+
+    private func attemptAway() {
+        guard connection == nil, let place = awayPlace else { return }
+        awayPlace = nil
+        attempt(place, isAway: true)
+    }
+
+    /// Switches back to the home network when the phone is there. Never in the middle of something.
+    private func lookForHome() {
+        guard isAway, attempts.isEmpty, isIdle else { return }
+        attemptsBegan = .now
+        attemptHome()
+    }
+
+    private var isIdle: Bool {
+        calls?.isEmpty != false && fileProgress == nil && incoming == nil && requests.isEmpty && !isMacRinging
+    }
+
+    private func stopAttempts() {
+        let old = attempts
+        attempts = []
+        awayPlace = nil
+        old.forEach { $0.cancel() }
+    }
+
+    private func attempt(_ endpoint: NWEndpoint, isAway: Bool) {
+        guard let pairing else { return }
         let tls = NWProtocolTLS.Options()
         sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv13)
         let fingerprint = pairing.fingerprint
@@ -454,32 +576,61 @@ final class Companion {
             complete(hash == fingerprint)
         }, .main)
 
-        let connection = NWConnection(to: endpoint, using: NWParameters(tls: tls))
-        self.connection = connection
-        received = Data()
-        lastHeard = .now
-        connection.stateUpdateHandler = { [weak self, weak connection] state in
+        // Call sound is many small messages that mustn't wait for each other.
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        let new = NWConnection(to: endpoint, using: NWParameters(tls: tls, tcp: tcp))
+        attempts.append(new)
+        new.stateUpdateHandler = { [weak self, weak new] state in
             MainActor.assumeIsolated {
-                guard let self, let connection, self.connection === connection else { return }
+                guard let self, let new else { return }
+                let isAttempt = self.attempts.contains { $0 === new }
                 switch state {
                 case .ready:
-                    self.send(["type": "auth", "token": pairing.token])
-                    self.sendChosenApps()
-                    if self.wantsTexts { self.reloadTexts() }
-                    self.receive(on: connection)
+                    if isAttempt { self.use(new, isAway: isAway) }
                 // Waiting means it was refused or there's no route. keepUp() tries again in a few seconds.
-                case .failed, .cancelled, .waiting: self.disconnect()
+                case .failed, .cancelled, .waiting:
+                    if isAttempt {
+                        self.attempts.removeAll { $0 === new }
+                        new.cancel()
+                        if self.attempts.isEmpty { self.attemptAway() }
+                    } else if self.connection === new {
+                        self.disconnect()
+                    }
                 default: break
                 }
             }
         }
-        connection.start(queue: .main)
+        new.start(queue: .main)
+    }
+
+    /// The first to answer wins. It has already proved it's the paired phone.
+    private func use(_ new: NWConnection, isAway: Bool) {
+        attempts.removeAll { $0 === new }
+        stopAttempts()
+        if connection != nil {
+            // Something may have started since lookForHome().
+            guard isIdle else { return new.cancel() }
+            disconnect()
+        }
+        guard let pairing else { return new.cancel() }
+        connection = new
+        self.isAway = isAway
+        received = Data()
+        lastHeard = .now
+        send(["type": "auth", "token": pairing.token])
+        sendChosenApps()
+        sendDetails()
+        if wantsTexts { reloadTexts() }
+        receive(on: new)
     }
 
     private func disconnect() {
+        stopAttempts()
         let old = connection
         connection = nil
         old?.cancel()
+        isAway = false
         if pairing != nil { state = .searching }
         for id in Array(requests.keys) { finish(id, .dropped) }
         dropFile()
@@ -487,6 +638,7 @@ final class Companion {
         info = nil
         calls = nil
         onCalls()
+        onDisconnected()
     }
 
     private func receive(on connection: NWConnection) {
@@ -527,9 +679,11 @@ final class Companion {
         var number, link, text, file: String?
         var data: Data?
         var size: Int?
-        var shares: Bool?
+        var shares, metered: Bool?
+        var home, away, model: String?
+        var session: String?
         var battery: Int?
-        var charging, ringing: Bool?
+        var charging, ringing, on: Bool?
         var people: [Person]?
         var apps: [String]?
         var items: [Item]?
@@ -540,8 +694,6 @@ final class Companion {
         // The phone only sends anything after accepting this Mac's token.
         if state != .connected {
             state = .connected
-            attempts = 0
-            rememberHost()
             onCalls()
         }
         switch message.type {
@@ -553,17 +705,25 @@ final class Companion {
             let new = PhoneInfo(
                 battery: message.battery.flatMap { (0...100).contains($0) ? $0 : nil },
                 isCharging: message.charging == true, isRinging: message.ringing == true,
-                canShare: message.shares == true)
+                canShare: message.shares == true, hasTailscale: message.away.map(isAwayAddress) == true,
+                isMetered: message.metered == true)
+            remember(home: message.home, away: message.away, model: message.model)
             info = new
             onInfo(new)
         case "link":
             if let link = message.link.flatMap(WebLink.parse) { onLink(link) }
+        case "sound":
+            if let data = message.data { onSound(data) }
+        case "soundEnded":
+            onSoundEnded(message.session ?? "")
         case "clipboard":
             guard let id = message.id, let text = message.text, !text.isEmpty else { return }
             onClipboard(text)
             confirm(id)
         case "fileStart", "fileChunk", "fileEnd", "fileCancel":
             takeFile(message)
+        case "ringMac":
+            if let id = message.id { confirm(id, error: onRingMac(message.on == true)) }
         case "missed":
             onMissedCall(message.number ?? "")
         case "contacts":
@@ -647,6 +807,15 @@ final class Companion {
 
     private func sendChosenApps() {
         send(["type": "choose", "apps": chosenApps.sorted()])
+    }
+
+    private func sendDetails() {
+        guard connection != nil, let details = macDetails() else { return }
+        sentDetails = details
+        send([
+            "type": "mac", "name": details.name, "battery": details.battery ?? NSNull(),
+            "charging": details.isCharging, "canRing": true, "ringing": isMacRinging,
+        ])
     }
 
     private func send(_ message: [String: Any]) {

@@ -23,7 +23,7 @@ Everything here passes with a simulated phone but hasn't been tried for real. Ti
 - [ ] A notification cleared on the phone also disappears from the Mac
 - [ ] A login code notification has **Copy code**, and it copies the right code
 - [ ] A new login code shows in full in the Mac notification, not hidden by Android
-- [ ] Phone: tap button 5, **Allow links and Ring my phone**
+- [ ] Phone: in Relay's settings, turn on **Links and Ring my phone**
 - [ ] The battery level matches the phone, and shows a bolt while charging
 - [ ] **Ring phone** works, then again with the phone on silent, on Do Not Disturb, and locked
 - [ ] Ringing stops from the phone's notification, and from **Stop ringing** on the Mac
@@ -37,6 +37,12 @@ Everything here passes with a simulated phone but hasn't been tried for real. Ti
 - [ ] Phone: share one photo, then several, with **Send to Mac**. They open on the Mac, and the notification shows them in Finder
 - [ ] Send a large video each way. Relay stays connected, and Ring phone still works meanwhile
 - [ ] Turn off Wi-Fi during a file: both sides say it wasn't sent, and no partial file is left
+- [ ] Phone app: the Mac's name and battery are right, and change when you plug the Mac in
+- [ ] Phone app: send two photos and a video with **Photos**, a PDF with **Files**, and copied text with **Clipboard**
+- [ ] Phone app: **Recent** lists them, and things sent from the Mac. **Clear** empties it
+- [ ] Phone app: **Ring Mac** is loud enough. Stop it on the Mac, then again on the phone, then let it run for a minute
+- [ ] Phone app: the dot moves while connected, and stays still with **Remove animations** on in the phone's accessibility settings
+- [ ] Phone app: go through Home with TalkBack
 - [ ] Relay works with the Mac on the phone's hotspot
 - [ ] Turn the phone's Wi-Fi off and on. Relay reconnects by itself
 - [ ] Restart the phone and unlock it. Relay reconnects by itself
@@ -46,10 +52,12 @@ Everything here passes with a simulated phone but hasn't been tried for real. Ti
 - [ ] Move Relay to Applications, turn on **Open at login**, then restart the Mac
 
 ## Needs another person
+
+- [ ] While the Mac rings from **Ring Mac**, an incoming call replaces the alarm with the ringtone
 - [ ] WhatsApp: reply from a notification, and it arrives in the right chat
 - [ ] Google Messages: reply from a notification
 - [ ] Text someone from the Messages tab. It arrives once, and the chat updates
-- [ ] Text someone using **Text** next to **Dial**
+- [ ] Text someone using **Text** next to **Call**
 - [ ] Incoming call: the Mac rings right away with the right name
 - [x] Accept, then Hang up
 - [ ] Decline
@@ -60,7 +68,7 @@ Everything here passes with a simulated phone but hasn't been tried for real. Ti
 - [ ] **Hold**, then **Resume**: the other person hears it, and the window says On hold
 - [ ] **Keypad**: call a number with a menu, such as your bank, and press a few keys quickly
 - [ ] With Bluetooth headphones connected, **Sound** lists them and switches the call
-- [ ] Hide the call window: the call continues, and **Show** in the menu brings it back
+- [ ] Hide the call window: the call continues, and **Show** brings it back
 - [ ] Speaker with Bluetooth headphones connected: turning it off goes back to the headphones
 - [ ] Let a call ring out: **Missed call** appears with the right name. Declining doesn't show it
 - [ ] Repeat Accept and Decline with the phone locked
@@ -71,6 +79,26 @@ Everything here passes with a simulated phone but hasn't been tried for real. Ti
 ## Needs two other people
 - [ ] Second call while on a call: the Mac stays silent, and Decline ends only the second call
 - [ ] Second call: Accept puts the first one on hold, and **Swap** switches between them
+
+## Talk on the Mac
+- [ ] **Move call to this Mac**: you hear them on the Mac, and they hear you
+- [ ] They don't hear an echo of themselves, and the delay is bearable
+- [ ] The phone's own microphone doesn't also pick you up
+- [ ] **Mute**, **Move back to phone** and **Hang up** work, and the Mac's microphone light goes off
+- [ ] Connect headphones to the Mac during the call
+- [ ] Restart the phone: Relay asks for a cable or Wireless debugging, then works again
+- [ ] After moving a call once, turn off Wireless debugging. Does it still work on the next call?
+
+## Reconnecting
+- [ ] Turn the phone's Wi-Fi off for a minute, then on. Relay is connected again within about 10 seconds
+- [ ] Restart the router, or move both to another Wi-Fi. Relay connects by itself
+- [ ] Close the Mac's lid for a few minutes, then open it. Relay connects within a few seconds
+
+## Away from home
+- [ ] With Tailscale on both, the settings say **Ready**
+- [ ] Turn off the phone's Wi-Fi: within about a minute Relay says **Connected, away**. Calls, texts and the clipboard work
+- [ ] Turn the Wi-Fi back on: Relay says **Connected** again
+- [ ] Note the phone's battery use over a full day away
 
 ## Without debugging
 - [ ] Turn off Wireless debugging and USB debugging, then restart the phone. Calls, texts and notifications still work

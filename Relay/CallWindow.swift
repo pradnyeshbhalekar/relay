@@ -10,6 +10,7 @@ final class CallWindow {
     private var panel: NSPanel?
     private var player: AVAudioPlayer?
     private var closing: Task<Void, Never>?
+    private var keepingOnScreen: Task<Void, Never>?
 
     init(monitor: PhoneMonitor) {
         self.monitor = monitor
@@ -71,23 +72,53 @@ final class CallWindow {
         }
         panel.orderFrontRegardless()
         self.panel = panel
+        keepOnScreen()
     }
 
     func close() {
         closing?.cancel()
         closing = nil
+        keepingOnScreen?.cancel()
+        keepingOnScreen = nil
         ending.message = nil
         stopRingtone()
         panel?.close()
         panel = nil
     }
 
-    /// Grows downwards, so the window stays where you put it.
+    /// Brings the window back if you drop it partly off the screen, or a display is disconnected.
+    private func keepOnScreen() {
+        keepingOnScreen = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(300))
+                guard let self, let panel, !Task.isCancelled else { return }
+                // Not while it's being dragged.
+                guard NSEvent.pressedMouseButtons == 0 else { continue }
+                let frame = Self.onScreen(panel.frame, for: panel)
+                if frame != panel.frame { panel.setFrame(frame, display: true, animate: true) }
+            }
+        }
+    }
+
+    private static func onScreen(_ frame: NSRect, for panel: NSPanel) -> NSRect {
+        guard let area = (panel.screen ?? NSScreen.main)?.visibleFrame else { return frame }
+        return move(frame, into: area)
+    }
+
+    /// If it can't all fit, the bottom stays visible, because that's where Hang up is.
+    nonisolated static func move(_ frame: NSRect, into area: NSRect) -> NSRect {
+        var frame = frame
+        frame.origin.x = max(area.minX, min(frame.minX, area.maxX - frame.width))
+        frame.origin.y = max(area.minY, min(frame.minY, area.maxY - frame.height))
+        return frame
+    }
+
+    /// Grows downwards, so the window stays where you put it, unless that would leave the screen.
     private func resize(to size: CGSize) {
         guard let panel, size.height > 0, panel.frame.size != size else { return }
         let top = panel.frame.maxY
-        panel.setFrame(
-            NSRect(x: panel.frame.minX, y: top - size.height, width: size.width, height: size.height), display: true)
+        let frame = NSRect(x: panel.frame.minX, y: top - size.height, width: size.width, height: size.height)
+        panel.setFrame(Self.onScreen(frame, for: panel), display: true)
         panel.invalidateShadow()
     }
 
@@ -143,7 +174,10 @@ struct CallView: View {
                     ringingButtons
                 } else {
                     if let other = monitor.otherCall { otherCall(other) }
-                    if monitor.callState == .onCall && monitor.audio != nil { controls }
+                    if monitor.callState == .onCall && monitor.audio != nil {
+                        controls
+                        if !showsKeypad { macSoundButton }
+                    }
                     if showsKeypad && monitor.callState == .onCall { keypad }
                     roundButton("Hang up", "phone.down.fill", fill: .red, size: 60) { monitor.hangUp() }
                         .disabled(monitor.isBusy)
@@ -168,10 +202,11 @@ struct CallView: View {
 
     private var header: some View {
         VStack(spacing: 6) {
-            avatar
+            // Makes room for the keypad on small screens.
+            if !showsKeypad { avatar }
             Text(caller).font(.title2.bold()).lineLimit(1).truncationMode(.middle)
             status.font(.callout).foregroundStyle(.secondary)
-            if let error = monitor.actionError, ending.message == nil {
+            if let error = monitor.sound.error ?? monitor.actionError, ending.message == nil {
                 Text(error.message).font(.caption).foregroundStyle(.red)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -202,7 +237,7 @@ struct CallView: View {
     }
 
     private var avatar: some View {
-        Circle().fill(.blue.gradient).frame(width: 72, height: 72).overlay {
+        Circle().fill(Color.brand.gradient).frame(width: 72, height: 72).overlay {
             if initials.isEmpty || caller == "Unknown caller" {
                 Image(systemName: "person.fill").font(.largeTitle)
             } else {
@@ -273,6 +308,22 @@ struct CallView: View {
                 .disabled(!audio.hasSpeaker)
                 .help("Changes the sound on the phone")
         }
+    }
+
+    private var macSoundButton: some View {
+        let sound = monitor.sound
+        return Button { sound.state == .off ? sound.start() : sound.stop() } label: {
+            Label(sound.state == .off ? "Move call to this Mac" : sound.state == .starting ? "Moving…" : "Move back to phone",
+                systemImage: sound.state == .on ? "iphone" : "laptopcomputer")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(sound.state == .on ? .black : .white)
+                .frame(maxWidth: .infinity, minHeight: 38)
+                .background(sound.state == .on ? .white : .white.opacity(0.15), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(FadingButtonStyle())
+        .disabled(sound.state == .starting || monitor.isOnHold)
+        .help("Talk through this Mac's microphone and speakers")
     }
 
     private var keypad: some View {

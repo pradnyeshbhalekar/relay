@@ -1,0 +1,5 @@
+<resources>
+    <color name="brand">#2F6BFF</color>
+    <!-- Behind the app while it opens. The same as the background in Look.kt. -->
+    <color name="background">#F6F7FB</color>
+</resources>

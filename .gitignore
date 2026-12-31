@@ -5,3 +5,4 @@ companion/.gradle/
 companion/.kotlin/
 companion/app/build/
 companion/local.properties
+__pycache__/

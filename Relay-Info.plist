@@ -3,7 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>NSBonjourServices</key>
-	<array><string>_relay._tcp</string></array>
+	<array><string>_relay._tcp</string><string>_adb-tls-connect._tcp</string></array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Relay uses the microphone only while you've moved a call to this Mac.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
 	<string>Relay saves files you send from your phone in Downloads.</string>
 	<key>NSLocalNetworkUsageDescription</key>

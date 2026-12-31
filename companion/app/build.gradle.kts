@@ -1,4 +1,8 @@
-plugins { id("com.android.application") version "9.2.1" }
+plugins {
+    id("com.android.application") version "9.2.1"
+    // Has to match the Kotlin version that comes with the Android plugin above.
+    id("org.jetbrains.kotlin.plugin.compose") version "2.2.10"
+}
 
 android {
     namespace = "local.relay.companion"
@@ -14,6 +18,9 @@ android {
         // Signed with this Mac's own debug key, which is enough for a personal app.
         release { signingConfig = signingConfigs.getByName("debug") }
     }
+    buildFeatures { compose = true }
+    // Relay has no fragments. The code scanner brings an old version of them along, which this check is about.
+    lint { disable += "InvalidFragmentVersionForActivityResult" }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -23,4 +30,8 @@ android {
 dependencies {
     // Scans the pairing code without needing camera permission.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // The screens. Newer Compose versions need Android SDK 37.1.
+    implementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.activity:activity-compose:1.13.1")
 }

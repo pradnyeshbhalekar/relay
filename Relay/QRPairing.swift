@@ -118,6 +118,11 @@ final class QRPairing {
 
     /// This Mac's addresses on the networks a phone could share with it.
     nonisolated static func localAddresses() -> [String] {
+        // Wi-Fi, Ethernet and Internet Sharing, but not VPNs.
+        addresses(on: ["en", "bridge"])
+    }
+
+    nonisolated static func addresses(on networks: [String]) -> [String] {
         var first: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&first) == 0 else { return [] }
         defer { freeifaddrs(first) }
@@ -127,8 +132,7 @@ final class QRPairing {
                 address.pointee.sa_family == UInt8(AF_INET), Int32(entry.ifa_flags) & IFF_UP != 0
             else { continue }
             let name = String(cString: entry.ifa_name)
-            // Wi-Fi, Ethernet and Internet Sharing, but not VPNs.
-            guard name.hasPrefix("en") || name.hasPrefix("bridge") else { continue }
+            guard networks.contains(where: name.hasPrefix) else { continue }
             var text = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             guard getnameinfo(address, socklen_t(address.pointee.sa_len), &text, socklen_t(text.count),
                 nil, 0, NI_NUMERICHOST) == 0 else { continue }
@@ -161,12 +165,17 @@ final class PairingWindow: NSObject, NSWindowDelegate {
         window?.close()
         let pairing = QRPairing { [weak self] new in
             try self?.companion.adopt(new)
+            // This window, not one you may have opened since.
+            let paired = self?.window
             Task {
                 try? await Task.sleep(for: .seconds(2))
-                self?.window?.close()
+                paired?.close()
             }
         }
-        let window = NSWindow(contentViewController: NSHostingController(rootView: PairingView(pairing: pairing)))
+        let window = NSWindow(contentViewController: NSHostingController(rootView: PairingView(
+            pairing: pairing,
+            close: { [weak self] in self?.window?.close() },
+            tryAgain: { [weak self] in self?.show() })))
         window.title = "Pair phone"
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
@@ -175,12 +184,13 @@ final class PairingWindow: NSObject, NSWindowDelegate {
         self.window = window
         pairing.start()
         window.center()
-        // Relay has no Dock icon, so the window would otherwise open behind other apps.
+        // It would otherwise open behind other apps when it's started from the menu bar.
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
     }
 
     func windowWillClose(_ notification: Notification) {
+        guard notification.object as? NSWindow === window else { return }
         pairing?.stop()
         pairing = nil
         window = nil
@@ -189,35 +199,71 @@ final class PairingWindow: NSObject, NSWindowDelegate {
 
 struct PairingView: View {
     let pairing: QRPairing
+    var close: () -> Void = {}
+    var tryAgain: () -> Void = {}
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 20) {
             switch pairing.state {
             case .starting:
-                ProgressView().frame(width: 240, height: 240)
+                header("Pair your phone", "Getting a code…")
+                ProgressView().frame(width: 224, height: 224)
             case .waiting(let code):
+                header("Pair your phone", "On your phone, open Relay and tap **Scan the code**. If it was paired before, tap **Scan a new code** in its settings.")
                 if let image = Self.image(for: code) {
                     Image(nsImage: image).interpolation(.none).resizable()
-                        .frame(width: 240, height: 240)
+                        .frame(width: 224, height: 224)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.1)) }
                         .accessibilityLabel("Pairing code")
                 }
-                Text("On your phone, open Relay and tap **Scan the code on your Mac**.")
                 Text("Both need to be on the same Wi-Fi. Don't share this code.")
                     .font(.callout).foregroundStyle(.secondary)
             case .paired:
-                Label("Paired", systemImage: "checkmark.circle.fill")
-                    .font(.title2).foregroundStyle(.green)
-                    .frame(width: 240, height: 240)
+                result("checkmark.circle.fill", .green, "Paired", "Relay is connecting to your phone.")
             case .noNetwork:
-                Text("This Mac isn't on a network. Connect it to the same Wi-Fi as your phone, then try again.")
+                result("wifi.slash", .secondary, "This Mac isn't on a network",
+                    "Connect it to the same Wi-Fi as your phone, then try again.")
             case .failed:
-                Text("Pairing didn't work. Close this window and try again.")
+                result("exclamationmark.triangle.fill", .orange, "Pairing didn't work", "Try again with a new code.")
             }
+            buttons
         }
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
         .padding(24)
-        .frame(width: 320)
+        .frame(width: 340)
+    }
+
+    private func header(_ title: String, _ explanation: LocalizedStringKey) -> some View {
+        VStack(spacing: 6) {
+            Text(title).font(.title2.bold())
+            Text(explanation)
+        }
+    }
+
+    private func result(_ symbol: String, _ color: Color, _ title: String, _ explanation: LocalizedStringKey) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: symbol).font(.system(size: 52)).foregroundStyle(color).accessibilityHidden(true)
+            header(title, explanation)
+        }
+        // About as tall as with the code, so the window doesn't jump.
+        .frame(minHeight: 270)
+    }
+
+    private var buttons: some View {
+        HStack {
+            switch pairing.state {
+            case .starting, .waiting:
+                Button("Cancel", action: close).keyboardShortcut(.cancelAction)
+            case .paired:
+                Button("Done", action: close).keyboardShortcut(.defaultAction).tint(.brand)
+            case .noNetwork, .failed:
+                Button("Cancel", action: close).keyboardShortcut(.cancelAction)
+                Button("Try again", action: tryAgain).keyboardShortcut(.defaultAction).tint(.brand)
+            }
+        }
+        .controlSize(.large)
     }
 
     static func image(for code: String) -> NSImage? {

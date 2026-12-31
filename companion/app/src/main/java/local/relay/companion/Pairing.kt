@@ -25,6 +25,7 @@ object Pairing {
 
     fun unpair(context: Context) {
         prefs(context).edit().clear().commit()
+        Recent.clear(context)
     }
 
     fun accepts(context: Context, token: String): Boolean {

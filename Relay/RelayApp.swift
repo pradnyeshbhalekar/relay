@@ -6,33 +6,141 @@ struct RelayApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
     var body: some Scene {
-        MenuBarExtra {
-            MenuView(monitor: delegate.monitor, notifications: delegate.notifications, texts: delegate.texts,
+        Window("Relay", id: "main") {
+            MainWindow(monitor: delegate.monitor, notifications: delegate.notifications, texts: delegate.texts,
                 clipboard: delegate.clipboard,
                 showCall: { delegate.callWindow.show() },
                 showPairing: { delegate.pairingWindow.show() })
+        }
+        .defaultSize(width: 900, height: 620)
+        .commands {
+            CommandGroup(replacing: .appSettings) { PageButton(page: .settings, title: "Settings…", key: ",") }
+            // There are no help pages.
+            CommandGroup(replacing: .help) {}
+            SidebarCommands()
+            // There's no File menu to close windows from, because there's nothing new to make.
+            CommandGroup(before: .windowSize) {
+                Button("Close") { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut("w")
+            }
+            CommandGroup(before: .sidebar) {
+                ForEach(Array(MainWindow.Page.allCases.enumerated()), id: \.element) { index, page in
+                    PageButton(page: page, title: page.rawValue, key: KeyEquivalent(Character("\(index + 1)")))
+                }
+                Divider()
+            }
+            CommandMenu("Phone") {
+                PhoneMenu(monitor: delegate.monitor, companion: delegate.companion, texts: delegate.texts,
+                    showCall: { delegate.callWindow.show() },
+                    showPairing: { delegate.pairingWindow.show() })
+            }
+        }
+
+        MenuBarExtra {
+            MenuBarMenu(delegate: delegate)
         } label: {
-            MenuBarIcon(monitor: delegate.monitor)
+            MenuBarIcon(monitor: delegate.monitor, isFirst: delegate.isFirstIcon)
         }
         .menuBarExtraStyle(.window)
     }
 }
 
-private struct MenuBarIcon: View {
-    let monitor: PhoneMonitor
+private struct MenuBarMenu: View {
+    let delegate: AppDelegate
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Image(systemName: symbol).accessibilityLabel("Relay")
+        MenuView(monitor: delegate.monitor, companion: delegate.companion,
+            showCall: { delegate.callWindow.show() },
+            showPairing: { delegate.pairingWindow.show() },
+            showWindow: {
+                openWindow(id: "main")
+                NSApp.activate()
+            })
     }
+}
 
-    private var symbol: String {
-        if !monitor.isConnected { return "phone.badge.waveform" }
-        switch monitor.callState {
-        case .ringing: return "phone.arrow.down.left.fill"
-        case .calling, .onCall: return "phone.connection.fill"
-        case .idle, .unknown: return "phone"
+/// Opens a page, and the window if it was closed.
+private struct PageButton: View {
+    let page: MainWindow.Page
+    let title: String
+    let key: KeyEquivalent
+    @AppStorage(MainWindow.Page.savedKey) private var current = MainWindow.Page.home
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button(title) {
+            current = page
+            openWindow(id: "main")
+        }
+        .keyboardShortcut(key)
+    }
+}
+
+private struct PhoneMenu: View {
+    let monitor: PhoneMonitor
+    let companion: Companion
+    let texts: TextMonitor
+    let showCall: () -> Void
+    let showPairing: () -> Void
+
+    var body: some View {
+        let info = companion.info
+        Button("Send Files…") { Sending.chooseFiles(for: companion) }
+            .keyboardShortcut("f", modifiers: [.command, .shift])
+            .disabled(info?.canShare != true || companion.fileProgress != nil)
+        Button("Copy to Phone") { Sending.clipboard(with: monitor) }
+            .keyboardShortcut("c", modifiers: [.command, .shift])
+            .disabled(info?.canShare != true)
+        Button("Send Link") { Sending.copiedLink(with: monitor) }
+            .keyboardShortcut("l", modifiers: [.command, .shift])
+            .disabled(info == nil)
+        Button(info?.isRinging == true ? "Stop Ringing" : "Ring Phone") { monitor.setRinging(info?.isRinging != true) }
+            .disabled(info == nil)
+        Divider()
+        Button("Show Call", action: showCall).disabled(!monitor.hasCall)
+        Button("Reload Texts and Contacts") {
+            texts.reload()
+            monitor.loadContacts()
+        }
+        .keyboardShortcut("r")
+        .disabled(companion.state != .connected)
+        if companion.state != .connected {
+            Divider()
+            Button(companion.state == .notPaired ? "Pair Phone…" : "Pair Again…", action: showPairing)
         }
     }
+}
+
+private struct MenuBarIcon: View {
+    let monitor: PhoneMonitor
+    let isFirst: () -> Bool
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        image.accessibilityLabel("Relay")
+            // Otherwise macOS only opens the window the first time Relay ever starts.
+            .onAppear { if isFirst() { openWindow(id: "main") } }
+    }
+
+    private var image: Image {
+        if !monitor.isConnected { return Image(nsImage: Self.dimmed) }
+        switch monitor.callState {
+        case .ringing: return Image(systemName: "phone.arrow.down.left.fill")
+        case .calling, .onCall: return Image(systemName: "phone.connection.fill")
+        case .idle, .unknown: return Image("MenuBarIcon")
+        }
+    }
+
+    /// A picture of its own, because the menu bar ignores SwiftUI's opacity.
+    private static let dimmed: NSImage = {
+        let icon = NSImage(resource: .menuBarIcon)
+        let image = NSImage(size: icon.size, flipped: false) {
+            icon.draw(in: $0, from: .zero, operation: .sourceOver, fraction: 0.4)
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
 }
 
 @MainActor
@@ -45,10 +153,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private(set) lazy var pairingWindow = PairingWindow(companion: companion)
     private var batteryWarning = BatteryWarning()
     private(set) lazy var callWindow = CallWindow(monitor: monitor)
+    private(set) lazy var ringer = MacRinger(companion: companion, monitor: monitor)
+    private let ringWindow = RingWindow()
+    private var hasIcon = false
+
+    /// True once, when Relay starts.
+    func isFirstIcon() -> Bool {
+        defer { hasIcon = true }
+        return !hasIcon
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         closeOtherCopies()
-        monitor.onCallChanged = { [weak self] in self?.callWindow.callChanged(from: $0, to: $1) }
+        monitor.onCallChanged = { [weak self] in
+            // First, so that it's quiet before the ringtone starts.
+            self?.ringer.callChanged()
+            self?.callWindow.callChanged(from: $0, to: $1)
+        }
+        ringer.onChange = { [ringer, ringWindow] in ringWindow.ringingChanged($0) { ringer.stop() } }
+        companion.macDetails = MacDetails.current
         companion.onLink = { NSWorkspace.shared.open($0) }
         companion.onClipboard = { [clipboard] in clipboard.take($0) }
         companion.onFile = { NotificationMonitor.showFile($0) }
@@ -70,6 +193,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [companion] _ in MainActor.assumeIsolated { companion.checkConnection() } }
     }
+
+    /// Closing the window leaves Relay in the menu bar, so calls still ring here.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     /// The phone accepts one connection, so two copies of Relay would keep cutting each other off.
     private func closeOtherCopies() {

@@ -14,8 +14,12 @@ import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -40,6 +44,7 @@ class RelayListener : NotificationListenerService() {
     private var isWatchingContacts = false
     private var isWatchingTexts = false
     private var isWatchingBattery = false
+    private var isWatchingNetwork = false
     @Volatile private var battery = -1
     @Volatile private var isCharging = false
 
@@ -50,6 +55,13 @@ class RelayListener : NotificationListenerService() {
             isCharging = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
             server?.statusChanged()
         }
+    }
+
+    /** Tells the Mac when the phone's addresses change, such as when Tailscale starts. */
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) { server?.statusChanged() }
+        override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) { server?.statusChanged() }
+        override fun onLost(network: Network) { server?.statusChanged() }
     }
 
     private val contactsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -82,23 +94,30 @@ class RelayListener : NotificationListenerService() {
     }
 
     val isMacConnected get() = server?.isMacConnected == true
+    /** Null while no Mac is connected, or if it has an older version of Relay. */
+    val mac get() = server?.mac
 
     @Synchronized
     fun restartServer() {
         server?.stop()
-        server = if (Pairing.isPaired(this)) LinkServer(this).also { it.start() } else null
+        val isPaired = Pairing.isPaired(this)
+        server = if (isPaired) LinkServer(this).also { it.start() } else null
+        if (isPaired) StayAwake.start(this) else StayAwake.stop(this)
     }
 
     @Synchronized
     private fun shutDown() {
         server?.stop()
         server = null
+        StayAwake.stop(this)
         if (isWatchingContacts) contentResolver.unregisterContentObserver(contactsObserver)
         isWatchingContacts = false
         if (isWatchingTexts) contentResolver.unregisterContentObserver(textsObserver)
         isWatchingTexts = false
         if (isWatchingBattery) unregisterReceiver(batteryReceiver)
         isWatchingBattery = false
+        if (isWatchingNetwork) getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
+        isWatchingNetwork = false
         if (current === this) current = null
     }
 
@@ -179,9 +198,13 @@ class RelayListener : NotificationListenerService() {
 
     fun status(): JSONObject = JSONObject()
         .put("type", "status")
+        .put("model", Build.MODEL)
         .put("battery", battery)
         .put("charging", isCharging)
         .put("shares", true)
+        .put("home", Addresses.home() ?: JSONObject.NULL)
+        .put("away", Addresses.tailscale() ?: JSONObject.NULL)
+        .put("metered", getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered)
         .put("ringing", Alerts.isRinging(this))
 
     /** Returns false if the Mac isn't connected. */
@@ -193,6 +216,8 @@ class RelayListener : NotificationListenerService() {
         files.forEach { it.stream.close() }
         done(0)
     }
+
+    fun ringMac(isOn: Boolean, done: (Boolean) -> Unit) = server?.ringMac(isOn, done) ?: done(false)
 
     fun callMissed(number: String) { server?.callMissed(number) }
 
@@ -209,6 +234,10 @@ class RelayListener : NotificationListenerService() {
         if (!isWatchingBattery) {
             isWatchingBattery = true
             registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }
+        if (!isWatchingNetwork) {
+            isWatchingNetwork = true
+            getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networkCallback)
         }
         if (!isWatchingContacts && isAllowed(Manifest.permission.READ_CONTACTS)) {
             contentResolver.registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, contactsObserver)

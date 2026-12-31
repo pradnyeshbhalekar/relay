@@ -29,14 +29,12 @@ class SendActivity : Activity() {
                 thread(name = "relay-open") {
                     val opened = files.mapNotNull { OutgoingFile.open(app, it) }
                     runOnUiThread { finish() }
-                    relay.sendFiles(opened) { sent -> tell(app, result(sent, files.size)) }
+                    relay.sendFiles(opened) { sent -> tell(app, Outbox.filesResult(sent, files.size)) }
                 }
                 return
             }
             text.isEmpty() -> tell(app, "There's nothing to send")
-            else -> relay.copyOnMac(text) { isDone ->
-                tell(app, if (isDone) "Copied on your Mac" else "Your Mac didn't confirm it")
-            }
+            else -> relay.copyOnMac(text) { isDone -> tell(app, Outbox.textResult(isDone)) }
         }
         finish()
     }
@@ -46,12 +44,6 @@ class SendActivity : Activity() {
         Intent.ACTION_SEND_MULTIPLE ->
             intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty().filterNotNull()
         else -> emptyList()
-    }
-
-    private fun result(sent: Int, total: Int) = when {
-        sent == total -> if (total == 1) "Saved in Downloads on your Mac" else "$total files saved on your Mac"
-        sent == 0 -> if (total == 1) "The file wasn't sent" else "The files weren't sent"
-        else -> "Only $sent of $total files were sent"
     }
 
     private fun tell(app: Context, message: String) {
