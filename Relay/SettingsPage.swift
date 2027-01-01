@@ -7,6 +7,7 @@ struct SettingsPage: View {
     @Bindable var codes: LoginCodes
     @Bindable var pictures: NewPictures
     @Bindable var copies: PhoneCopies
+    @Bindable var touchpad: Touchpad
     let showPairing: () -> Void
     @AppStorage(MenuBarStay.savedKey) private var staysInMenuBar = true
     @AppStorage(MacApps.savedKey) private var skipsOpenApps = true
@@ -37,6 +38,20 @@ struct SettingsPage: View {
                         }
                     } else if monitor.info?.canWatchCopies == false {
                         Hint("Update Relay on your phone to use this.")
+                    }
+                }
+            }
+            Section("Touchpad") {
+                Toggle("Use phone as touchpad", isOn: $touchpad.isOn)
+                Hint("Move the pointer, click and type on this Mac from Mac controls in the phone app, on the same Wi-Fi. Anyone using your unlocked phone can then control this Mac.")
+                if touchpad.status == .notAllowed {
+                    HStack {
+                        Hint("Allow Relay under Accessibility in System Settings.")
+                        Spacer()
+                        Button("Open Settings") {
+                            NSWorkspace.shared.open(
+                                URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+                        }
                     }
                 }
             }

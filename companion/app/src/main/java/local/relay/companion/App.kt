@@ -8,7 +8,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 
 /** The pages you can open. Setup shows up by itself while the phone isn't paired. */
-enum class Place { HOME, CONTROLS, SETTINGS, PERMISSIONS, PAIRING }
+enum class Place { HOME, CONTROLS, TOUCHPAD, SETTINGS, PERMISSIONS, PAIRING }
 
 /** How pairing goes. */
 sealed interface PairState {
@@ -54,7 +54,7 @@ class Actions(
     val closeMessage: () -> Unit = {},
 )
 
-private enum class Screen { WELCOME, SETUP, PAIRING, HOME, CONTROLS, SETTINGS, PERMISSIONS }
+private enum class Screen { WELCOME, SETUP, PAIRING, HOME, CONTROLS, TOUCHPAD, SETTINGS, PERMISSIONS }
 
 @Composable
 fun App(
@@ -82,6 +82,11 @@ fun App(
             Place.HOME -> Screen.HOME
             // Stays open while the Mac reconnects, but not for one that can't do this.
             Place.CONTROLS -> if (phone.mac?.hasControls == false) Screen.HOME else Screen.CONTROLS
+            Place.TOUCHPAD -> when {
+                phone.mac == null || phone.mac.touchpad != null -> Screen.TOUCHPAD
+                phone.mac.hasControls -> Screen.CONTROLS
+                else -> Screen.HOME
+            }
             Place.SETTINGS -> Screen.SETTINGS
             Place.PERMISSIONS -> Screen.PERMISSIONS
             Place.PAIRING -> Screen.PAIRING
@@ -89,6 +94,7 @@ fun App(
     }
     val back = when {
         !phone.isPaired || screen == Screen.HOME || pairing == PairState.Done -> null
+        screen == Screen.TOUCHPAD -> Place.CONTROLS
         screen == Screen.SETTINGS || screen == Screen.CONTROLS -> Place.HOME
         else -> Place.SETTINGS
     }
@@ -102,6 +108,7 @@ fun App(
             Screen.PAIRING -> PairScreen(phone, pairing, actions)
             Screen.HOME -> HomeScreen(phone, sending, transfer, actions)
             Screen.CONTROLS -> ControlsScreen(phone, MacControls.media, MacControls.problem, actions)
+            Screen.TOUCHPAD -> TouchpadScreen(phone, actions)
             Screen.SETTINGS -> SettingsScreen(phone, actions)
             Screen.PERMISSIONS -> PermissionsScreen(phone, actions)
         }

@@ -12,7 +12,15 @@ data class MacInfo(
     val isRinging: Boolean,
     /** Whether this phone can play, pause and lock it. */
     val hasControls: Boolean = false,
+    /** Whether this phone can be its touchpad. Null if it has an older version of Relay. */
+    val touchpad: Touchpad? = null,
 ) {
+    enum class Touchpad {
+        ON, OFF,
+        /** macOS doesn't let Relay move the pointer yet. */
+        NOT_ALLOWED,
+    }
+
     companion object {
         fun from(message: JSONObject) = MacInfo(
             name = message.optString("name").trim().take(60).ifEmpty { "Mac" },
@@ -21,6 +29,12 @@ data class MacInfo(
             canRing = message.optBoolean("canRing"),
             isRinging = message.optBoolean("ringing"),
             hasControls = message.optBoolean("controls"),
+            touchpad = when (message.optString("touchpad")) {
+                "on" -> Touchpad.ON
+                "off" -> Touchpad.OFF
+                "notAllowed" -> Touchpad.NOT_ALLOWED
+                else -> null
+            },
         )
     }
 }

@@ -54,6 +54,7 @@ Everything here passes with a simulated phone but hasn't been tried for real. Ti
 - [ ] Play music on the phone: pause and skip from the menu and from **Home**
 - [ ] **Copy from phone automatically**: copy text on the phone and paste on the Mac, both ways, with a password from a password manager, and after a phone restart. Android shouldn't show a message about it
 - [ ] **Do Not Disturb**: on and off from the Mac and the phone, with a schedule on, and **Ring phone** while it's on
+- [ ] **Touchpad**: turn it on, allow Accessibility, then move, click, double-click, right-click, scroll, drag and type on the Mac from the phone. Leave mid-drag: the Mac lets go. Lock the Mac: nothing happens
 - [ ] Share photos from Google Photos to **Send to Mac**: the sheet shows progress, and closing it doesn't stop them
 - [ ] Quick Settings: add **Send to Mac** in the phone app's settings, copy text in another app and tap it. Also try it locked
 - [ ] Phone app: **Recent** lists them, and things sent from the Mac. **Clear** empties it

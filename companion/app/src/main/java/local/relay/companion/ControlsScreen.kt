@@ -17,6 +17,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -67,9 +68,18 @@ fun ControlsScreen(phone: PhoneState, media: MacMedia?, problem: String?, action
                 color = if (problem != null) colors.error else colors.onSurfaceVariant,
                 textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
         }
-        FilledTonalButton(onClick = { isLocking = true }, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = isReady) {
-            Icon(painterResource(R.drawable.ic_lock), contentDescription = null, Modifier.padding(end = 10.dp).size(20.dp))
-            Text("Lock Mac", style = MaterialTheme.typography.titleMedium)
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (phone.isConnected && phone.mac?.touchpad != null) {
+                Surface(shape = MaterialTheme.shapes.large, color = colors.surfaceContainer) {
+                    Item(
+                        "Touchpad", value = null, hint = "Move the pointer and type", icon = R.drawable.ic_touchpad,
+                        opens = true) { actions.show(Place.TOUCHPAD) }
+                }
+            }
+            FilledTonalButton(onClick = { isLocking = true }, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = isReady) {
+                Icon(painterResource(R.drawable.ic_lock), contentDescription = null, Modifier.padding(end = 10.dp).size(20.dp))
+                Text("Lock Mac", style = MaterialTheme.typography.titleMedium)
+            }
         }
     }
     if (isLocking) {

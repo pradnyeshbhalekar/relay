@@ -50,6 +50,7 @@ class LinkServer(private val listener: RelayListener) {
         /** Whether the Mac was told that its controls are on this phone's screen. */
         var isWatched = false
         @Volatile var watches: Watches? = null
+        @Volatile var touches: TouchQueue? = null
     }
 
     private val nsd = listener.getSystemService(NsdManager::class.java)
@@ -232,6 +233,9 @@ class LinkServer(private val listener: RelayListener) {
         send(me, JSONObject().put("type", "macControl").put("id", id).put("action", action).put("value", value))
     }
 
+    /** Null unless the Mac wants to be moved by this phone right now. Never away from home. */
+    val touchpad get() = client?.takeIf { !it.isAway && !it.isClosed && it.mac?.touchpad == MacInfo.Touchpad.ON }?.touches
+
     fun macWatchChanged() { client?.let(::updateWatch) }
 
     /** The Mac forgets it when the connection ends, so this is also for every new one. */
@@ -372,6 +376,13 @@ class LinkServer(private val listener: RelayListener) {
         val watches = Watches(
             listener, me.isAway, reply = { send(me, it) }, confirm = { request, error -> confirm(me, request, error) })
         me.watches = watches
+        me.touches = TouchQueue(later = { wait, flush ->
+            // It may have stopped in the meantime.
+            runCatching {
+                sender.schedule(
+                    { runCatching(flush).onFailure { runCatching { me.socket.close() } } }, wait, TimeUnit.MILLISECONDS)
+            }
+        }) { write(me, it.toString()) }
         fun incoming(message: JSONObject) = incoming?.takeIf { it.id == message.getString("file") }
         try {
             while (!stopped) {

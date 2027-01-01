@@ -126,6 +126,13 @@ Turn on **Copy from phone automatically** under **Clipboard** in Relay's setting
 
 **Do Not Disturb** in the menu and on **Home** silences the phone. Allow it once in the phone app, under **Settings > Permissions**. Alarms and the people you allow still come through. While it's on, Relay also doesn't show the notifications it holds back. If a schedule on the phone turned it on, it has to be turned off there.
 
+## Use the phone as a touchpad and keyboard
+
+Turn on **Use phone as touchpad** in Relay's settings on the Mac, and allow Relay under **Accessibility** when macOS asks. Then open **Mac controls > Touchpad** on the phone. It needs the same Wi-Fi.
+
+- It's off at first. While it's on, anyone using your unlocked phone can control the Mac. It doesn't work while the Mac is locked.
+- What you type goes straight to the Mac and isn't saved.
+
 ## Recent calls and the phone's music
 
 - **Calls > Recent** shows the phone's latest 100 calls. Click one to fill in its number. Turn on **Recent calls** under **Settings > Permissions** in the phone app first. The Mac keeps the list in memory only.
@@ -200,6 +207,7 @@ To run your own: in `server`, run `npm install`, `npx wrangler login` and `npm r
 - `Relay/PhoneFiles.swift` and `Relay/FilesPage.swift`: the phone's files
 - `Relay/NewPictures.swift`: new screenshots and photos in the corner of the screen
 - `Relay/PastCalls.swift`: recent calls
+- `Relay/Touchpad.swift`: the pointer and keyboard, from the phone
 - `Relay/PhoneCopies.swift`: text copied on the phone
 - `Relay/PhoneMusic.swift`: what plays on the phone
 - `Relay/MacRinger.swift`: rings this Mac when the phone asks

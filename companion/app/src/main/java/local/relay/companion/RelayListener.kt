@@ -259,6 +259,9 @@ class RelayListener : NotificationListenerService() {
 
     fun ringMac(isOn: Boolean, done: (Boolean) -> Unit) = server?.ringMac(isOn, done) ?: done(false)
 
+    /** Null while this phone can't be the Mac's touchpad. */
+    val touchpad get() = server?.touchpad
+
     fun controlMac(action: String, value: Any?, done: (Boolean) -> Unit) =
         server?.controlMac(action, value, done) ?: done(false)
 

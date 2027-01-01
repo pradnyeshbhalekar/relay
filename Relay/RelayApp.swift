@@ -9,7 +9,7 @@ struct RelayApp: App {
         Window("Relay", id: "main") {
             MainWindow(monitor: delegate.monitor, notifications: delegate.notifications, texts: delegate.texts,
                 clipboard: delegate.clipboard, codes: delegate.codes, files: delegate.files,
-                pictures: delegate.pictures, copies: delegate.copies,
+                pictures: delegate.pictures, copies: delegate.copies, touchpad: delegate.touchpad,
                 showCall: { delegate.callWindow.show() },
                 showPairing: { delegate.pairingWindow.show() })
                 .onAppear { MenuBarStay.windowOpened() }
@@ -174,6 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private(set) lazy var files = PhoneFiles(companion: companion)
     private(set) lazy var pictures = NewPictures(companion: companion)
     private(set) lazy var copies = PhoneCopies(companion: companion, clipboard: clipboard)
+    private(set) lazy var touchpad = Touchpad(companion: companion)
     private(set) lazy var controls = MacControls(companion: companion)
     private let ringWindow = RingWindow()
     private var hasIcon = false
@@ -196,6 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         _ = controls
         _ = pictures
         _ = copies
+        _ = touchpad
         companion.onLink = { NSWorkspace.shared.open($0) }
         companion.onClipboard = { [clipboard] in clipboard.take($0) }
         companion.onFile = { NotificationMonitor.showFile($0) }

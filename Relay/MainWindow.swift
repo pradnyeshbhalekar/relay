@@ -27,6 +27,7 @@ struct MainWindow: View {
     let files: PhoneFiles
     let pictures: NewPictures
     let copies: PhoneCopies
+    let touchpad: Touchpad
     let showCall: () -> Void
     let showPairing: () -> Void
     @AppStorage(Page.savedKey) private var page = Page.home
@@ -74,7 +75,7 @@ struct MainWindow: View {
         case .notifications:
             NotificationsPage(notifications: notifications)
         case .settings:
-            SettingsPage(monitor: monitor, notifications: notifications, clipboard: clipboard, codes: codes, pictures: pictures, copies: copies, showPairing: showPairing)
+            SettingsPage(monitor: monitor, notifications: notifications, clipboard: clipboard, codes: codes, pictures: pictures, copies: copies, touchpad: touchpad, showPairing: showPairing)
         }
     }
 }

@@ -167,6 +167,9 @@ final class Companion {
     /// The phone has connected and told what it can do.
     @ObservationIgnored var onReady: () -> Void = {}
     @ObservationIgnored var onLeft: () -> Void = {}
+    @ObservationIgnored var onTouch: (Touchpad.Input) -> Void = { _ in }
+    @ObservationIgnored var onTouchEnded: () -> Void = {}
+    @ObservationIgnored var touchpad = Touchpad.Status.off { didSet { if touchpad != oldValue { sendDetails() } } }
     /// Called with a file from the phone, once it's in Downloads.
     @ObservationIgnored var onFile: (URL) -> Void = { _ in }
     @ObservationIgnored var onFileProblem: (_ name: String, RelayError) -> Void = { _, _ in }
@@ -830,6 +833,7 @@ final class Companion {
         onCalls()
         onDisconnected()
         onLeft()
+        onTouchEnded()
     }
 
     private func receive(on connection: NWConnection) {
@@ -893,6 +897,24 @@ final class Companion {
         var title, artist, path, kind: String?
         var playing: Bool?
         var art: Data?
+        var x, y: Double?
+
+        var touch: Touchpad.Input? {
+            // Far more than a finger can do at once.
+            let x = min(max(x ?? 0, -2000), 2000), y = min(max(y ?? 0, -2000), 2000)
+            switch (type, action) {
+            case ("touch", "move"): return .move(x, y)
+            case ("touch", "scroll"): return .scroll(x, y)
+            case ("touch", "click"): return .click
+            case ("touch", "rightClick"): return .rightClick
+            case ("touch", "down"): return .down
+            case ("touch", "up"): return .up
+            case ("touch", "end"): return .end
+            case ("type", _): return text.flatMap { $0.count <= 1000 ? .type($0) : nil }
+            case ("key", let name?): return Touchpad.Input.Key(rawValue: name).map { .key($0) }
+            default: return nil
+            }
+        }
 
         /// A level, or on and off.
         enum Value: Decodable {
@@ -972,6 +994,8 @@ final class Companion {
         // One with something in it has its own kind of items, and is taken before this.
         case "fileList":
             if let id = message.id, requests[id] != nil { lists[id] = FileList(id: id, items: []) }
+        case "touch", "type", "key":
+            if !isAway, let touch = message.touch { onTouch(touch) }
         case "macWatch": onMacWatch(message.on == true)
         case "macControl":
             if let id = message.id { confirm(id, error: message.control.map(onMacControl) ?? .commandFailed) }
@@ -1098,7 +1122,7 @@ final class Companion {
         sentDetails = details
         send([
             "type": "mac", "name": details.name, "battery": details.battery ?? NSNull(),
-            "charging": details.isCharging, "canRing": true, "controls": true, "ringing": isMacRinging,
+            "charging": details.isCharging, "canRing": true, "controls": true, "touchpad": touchpad.rawValue, "ringing": isMacRinging,
             "online": usesAway ? onlineServer()?.absoluteString ?? "" : "",
         ])
     }
