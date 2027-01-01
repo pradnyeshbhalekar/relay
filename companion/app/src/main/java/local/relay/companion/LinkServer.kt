@@ -33,9 +33,11 @@ class LinkServer(private val listener: RelayListener) {
         var lastCalls = ""
         var lastStatus = ""
         var lastContacts = ""
-        /** Texts are only sent while the Messages tab is open on the Mac. */
+        /** Texts are only sent while the Mac shows them or looks for login codes. */
         var wantsTexts = false
         val sentApps = mutableSetOf<String>()
+        /** The Mac also forgets pictures that the latest snapshot doesn't use. */
+        val sentPictures = mutableSetOf<String>()
         @Volatile var mac: MacInfo? = null
         /** What this phone asked the Mac to do and hasn't heard back about. */
         val questions = ConcurrentHashMap<String, CompletableFuture<Boolean>>()
@@ -381,14 +383,23 @@ class LinkServer(private val listener: RelayListener) {
     private fun sendSnapshot() {
         val me = client ?: return
         runCatching {
-            val snapshot = listener.snapshot(me.chosen)
+            val snapshot = listener.snapshot(me.chosen) ?: return
             val text = snapshot.toString()
             if (text == me.lastSnapshot) return
             val apps = snapshot.getJSONArray("apps")
             for (app in (0 until apps.length()).map { apps.getString(it) } + me.chosen) {
                 if (me.sentApps.add(app)) listener.appInfo(app)?.let { write(me, it.toString()) }
             }
+            val items = snapshot.getJSONArray("items")
+            val used = (0 until items.length()).map { items.getJSONObject(it) }
+                .filter { !it.isNull("picture") }.map { it.getString("picture") }.toSet()
+            for (id in used - me.sentPictures) {
+                val picture = listener.pictures.withId(id) ?: continue
+                write(me, JSONObject().put("type", "picture").put("id", id).put("icon", picture.png).toString())
+            }
             write(me, text)
+            me.sentPictures.clear()
+            me.sentPictures.addAll(used)
             me.lastSnapshot = text
         }.onFailure { runCatching { me.socket.close() } }
     }

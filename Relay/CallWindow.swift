@@ -203,7 +203,7 @@ struct CallView: View {
     private var header: some View {
         VStack(spacing: 6) {
             // Makes room for the keypad on small screens.
-            if !showsKeypad { avatar }
+            if !showsKeypad { Avatar(name: caller, size: 72) }
             Text(caller).font(.title2.bold()).lineLimit(1).truncationMode(.middle)
             status.font(.callout).foregroundStyle(.secondary)
             if let error = monitor.sound.error ?? monitor.actionError, ending.message == nil {
@@ -229,23 +229,6 @@ struct CallView: View {
         } else {
             Text("On a call")
         }
-    }
-
-    private var initials: String {
-        caller.split(separator: " ").prefix(2)
-            .compactMap(\.first).filter(\.isLetter).map { $0.uppercased() }.joined()
-    }
-
-    private var avatar: some View {
-        Circle().fill(Color.brand.gradient).frame(width: 72, height: 72).overlay {
-            if initials.isEmpty || caller == "Unknown caller" {
-                Image(systemName: "person.fill").font(.largeTitle)
-            } else {
-                Text(initials).font(.title.bold())
-            }
-        }
-        .foregroundStyle(.white)
-        .accessibilityHidden(true)
     }
 
     private var hideButton: some View {
@@ -389,14 +372,5 @@ struct CallView: View {
         }
         .frame(minWidth: 58)
         .contentShape(Rectangle())
-    }
-}
-
-private struct FadingButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(!isEnabled ? 0.4 : configuration.isPressed ? 0.7 : 1)
     }
 }

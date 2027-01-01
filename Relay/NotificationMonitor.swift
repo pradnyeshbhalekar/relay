@@ -37,6 +37,7 @@ final class NotificationMonitor {
         chosenApps = Set(defaults.stringArray(forKey: Self.savedKey) ?? AppStyle.startingApps)
         companion.chosenApps = chosenApps
         companion.onSnapshot = { [weak self] in self?.take($0) }
+        companion.onPicture = { AppStyle.learnPicture($0, $1) }
         companion.onApp = { AppStyle.learn($0, name: $1, icon: $2) }
     }
 
@@ -69,19 +70,23 @@ final class NotificationMonitor {
     private func take(_ snapshot: NotificationSnapshot) {
         if snapshot.apps != knownApps { knownApps.formUnion(snapshot.apps) }
         let apps = chosenApps
-        // Android briefly reports nothing at all while it restarts the companion app's access.
+        // With older phone apps, Android briefly reports nothing at all while it restarts their access.
         // Believing that would clear everything here, then show it all again as new.
-        if snapshot.apps.isEmpty && apps.contains(where: { seen[$0] != nil }) { return }
+        if !snapshot.isCertain && snapshot.apps.isEmpty && apps.contains(where: { seen[$0] != nil }) { return }
         clearGone(from: snapshot, apps: apps)
         let showing = snapshot.notifications.filter { apps.contains($0.app) && $0.isWorthShowing }
             .sorted { (Double($0.when) ?? 0) > (Double($1.when) ?? 0) }
         if showing != current { current = showing }
+        defer { AppStyle.keepPictures(Set(snapshot.notifications.compactMap(\.picture))) }
 
         for app in apps {
             let current = snapshot.notifications.filter { $0.app == app && $0.isWorthShowing }
             let before = seen[app]
             // Apps often repost old notifications, so the content decides what's new.
-            seen[app] = Set(current.map(Self.signature))
+            let new = Set(current.map(Self.signature))
+            // Do Not Disturb hides notifications for a while. Those already shown aren't news afterwards.
+            let hidden = Set(snapshot.notifications.filter { $0.app == app }.map(Self.signature))
+            seen[app] = new.union((before ?? []).intersection(hidden))
             guard let before else { continue }
             for item in current where !before.contains(Self.signature(item)) { onNew(item) }
         }
@@ -193,6 +198,17 @@ final class NotificationMonitor {
         Task { try? await UNUserNotificationCenter.current().add(request) }
     }
 
+    static func showCode(_ code: LoginCodes.Code, from sender: String) {
+        let content = UNMutableNotificationContent()
+        content.title = "Login code \(code.code)"
+        content.subtitle = sender
+        content.body = "Click to copy"
+        content.sound = .default
+        content.userInfo = ["code": code.code, "copiesOnClick": true]
+        content.categoryIdentifier = category(canReply: false, hasCode: true)
+        show(content)
+    }
+
     /// Contains the name or number, and stays in Notification Center until cleared.
     static func showMissedCall(from caller: String?) {
         let content = UNMutableNotificationContent()
@@ -205,18 +221,24 @@ final class NotificationMonitor {
         }
     }
 
-    private static func showOnMac(_ item: PhoneNotification) {
+    static func showHidden(_ item: PhoneNotification) {
+        showOnMac(item, body: "Android hid a login code. To see codes here, use Allow hidden codes in Relay's settings.")
+    }
+
+    static func showOnMac(_ item: PhoneNotification) { showOnMac(item, body: item.text) }
+
+    private static func showOnMac(_ item: PhoneNotification, body: String) {
         let content = UNMutableNotificationContent()
         content.title = AppStyle.name(of: item.app)
         content.subtitle = item.title
-        content.body = item.text
+        content.body = body
         content.sound = .default
         content.threadIdentifier = item.app
         content.userInfo = ["app": item.app, "key": item.key, "conversation": item.conversation]
-        let code = TextMonitor.loginCode(in: item.text)
+        let code = item.loginCode
         content.userInfo["code"] = code
         content.categoryIdentifier = category(canReply: item.canReply, hasCode: code != nil)
-        if let icon = AppStyle.iconFile(for: item.app),
+        if let icon = item.picture.flatMap(AppStyle.pictureFile) ?? AppStyle.iconFile(for: item.app),
             let attachment = try? UNNotificationAttachment(identifier: item.app, url: icon) {
             content.attachments = [attachment]
         }
@@ -282,10 +304,25 @@ enum AppStyle {
         return image
     }
 
-    /// Saves the icon as a file, which macOS takes over when the notification is shown.
-    static func iconFile(for app: String) -> URL? {
+    /// The senders' pictures for the notifications on the phone now, in memory only.
+    private static var pictures: [String: (png: Data, image: NSImage)] = [:]
+
+    static func learnPicture(_ id: String, _ png: Data) {
+        if let image = NSImage(data: png) { pictures[id] = (png, image) }
+    }
+
+    /// The phone sends a picture again if a later notification needs it.
+    static func keepPictures(_ ids: Set<String>) { pictures = pictures.filter { ids.contains($0.key) } }
+
+    static func picture(_ id: String) -> NSImage? { pictures[id]?.image }
+
+    static func pictureFile(_ id: String) -> URL? { pictures[id].flatMap { file($0.png) } }
+
+    static func iconFile(for app: String) -> URL? { (learned[app]?.icon ?? drawIcon(for: app)).flatMap(file) }
+
+    /// Saves a picture as a file, which macOS takes over when the notification is shown.
+    private static func file(_ png: Data) -> URL? {
         let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).png")
-        guard let png = learned[app]?.icon ?? drawIcon(for: app) else { return nil }
         return (try? png.write(to: file)) == nil ? nil : file
     }
 

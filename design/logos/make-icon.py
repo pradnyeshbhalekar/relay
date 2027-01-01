@@ -1,6 +1,5 @@
-"""Makes every icon file for both apps from one drawing: Orbit, cut-out. Needs skia-pathops, Pillow, and Chrome for the PNGs."""
-import math, pathlib, subprocess, tempfile, time
-from PIL import Image
+"""Makes every icon file for both apps from one drawing: Orbit, cut-out. Needs skia-pathops."""
+import json, math, pathlib
 from pathops import Path, LineCap, LineJoin, op, PathOp
 root = pathlib.Path(__file__).resolve().parents[2]
 INK, CREAM, RED = "#16181D", "#F3EBDC", "#F0482E"
@@ -80,21 +79,28 @@ bar = assets/"MenuBarIcon.imageset"; bar.mkdir(exist_ok=True)
   "properties" : { "preserves-vector-representation" : true, "template-rendering-intent" : "template" }
 }
 ''')
-# Apple's grid: a tile of 824 in 1024, with room round it.
-mac = svg(1024, 7.7, [INK, INK, RED], f'<rect x="100" y="100" width="824" height="824" rx="185.4" fill="{CREAM}"/>')
-(root/"design/logos/icon.svg").write_text(mac)
-chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
-    page, big = pathlib.Path(t)/"i.html", pathlib.Path(t)/"i.png"
-    page.write_text('<style>*{margin:0}svg{display:block}</style>' + mac)
-    p = subprocess.Popen([chrome, "--headless=new", "--disable-gpu", f"--user-data-dir={t}/c", "--default-background-color=00000000",
-        "--force-device-scale-factor=2", "--window-size=1024,1024", f"--screenshot={big}", f"file://{page}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    for _ in range(60):
-        time.sleep(.5)
-        if big.exists() and big.stat().st_size: break
-    time.sleep(1); p.terminate(); p.wait()
-    full = Image.open(big).convert("RGBA")
-    for points in (16, 32, 128, 256, 512):
-        for by in (1, 2):
-            # Plain averaging. Sharper methods leave a light outline.
-            full.resize((points*by, points*by), Image.BOX).save(assets/f"AppIcon.appiconset/icon-{points}@{by}x.png", optimize=True)
+# The Mac icon, as layers, so it has its own dark version. Xcode makes the flat sizes older Macs need.
+icon = root/"Relay/AppIcon.icon"; (icon/"Assets").mkdir(parents=True, exist_ok=True)
+SCALE = 7.7*1024/824
+planet_d, ring_d, moon_d = shapes(SCALE, 512)
+def layer(name, colour, *paths):
+    (icon/f"Assets/{name}.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">'
+        + "".join(f'<path fill="{colour}" d="{d}"/>' for d in paths) + "</svg>\n")
+layer("planet", INK, planet_d, ring_d)
+layer("moon", RED, moon_d)
+def solid(colour): return {"solid": "srgb:" + ",".join(f"{int(colour[i:i+2], 16)/255:.5f}" for i in (1, 3, 5)) + ",1.00000"}
+def both(light, dark): return [{"value": solid(light)}, {"appearance": "dark", "value": solid(dark)}]
+(icon/"icon.json").write_text(json.dumps({
+    "fill-specializations": both(CREAM, INK),
+    "groups": [{
+        "layers": [
+            {"glass": False, "image-name": "moon.svg", "name": "moon"},
+            {"fill-specializations": both(INK, CREAM), "glass": False, "image-name": "planet.svg", "name": "planet"},
+        ],
+        "shadow": {"kind": "none", "opacity": 0.5},
+        "translucency": {"enabled": False, "value": 0.5},
+    }],
+    "supported-platforms": {"squares": ["macOS"]},
+}, indent=2) + "\n")
+# A flat drawing of it, on Apple's grid: a tile of 824 in 1024, with room round it.
+(root/"design/logos/icon.svg").write_text(svg(1024, 7.7, [INK, INK, RED], f'<rect x="100" y="100" width="824" height="824" rx="185.4" fill="{CREAM}"/>'))

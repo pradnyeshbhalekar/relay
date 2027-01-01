@@ -41,6 +41,7 @@ class RelayListener : NotificationListenerService() {
     }
 
     @Volatile private var server: LinkServer? = null
+    val pictures = Pictures(this)
     private var isWatchingContacts = false
     private var isWatchingTexts = false
     private var isWatchingBattery = false
@@ -121,9 +122,13 @@ class RelayListener : NotificationListenerService() {
         if (current === this) current = null
     }
 
-    /** Lists every app with a notification, but only includes text from the chosen ones. */
-    fun snapshot(chosen: Set<String>): JSONObject {
-        val active = activeNotifications.orEmpty().filter { it.packageName != packageName }
+    /**
+     * Lists every app with a notification, but only includes text from the chosen ones.
+     * Null while Android restarts Relay's access, which isn't the same as having no notifications.
+     */
+    fun snapshot(chosen: Set<String>): JSONObject? {
+        val active = (activeNotifications ?: return null).filter { it.packageName != packageName }
+        pictures.keepOnly(active)
         val ranking = Ranking()
         val rankings = currentRanking
         val items = JSONArray()
@@ -133,6 +138,7 @@ class RelayListener : NotificationListenerService() {
             val extras = notification.extras
             val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().trim()
             val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty().trim()
+            val longText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty().trim().take(4000)
             val skipped = Notification.FLAG_ONGOING_EVENT or Notification.FLAG_GROUP_SUMMARY or
                 Notification.FLAG_FOREGROUND_SERVICE
             val alerts = rankings.getRanking(sbn.key, ranking) &&
@@ -146,21 +152,30 @@ class RelayListener : NotificationListenerService() {
                 .put("text", text)
                 .put("when", notification.`when`.toString())
                 .put("canReply", replyAction(notification) != null)
-                .put("show", alerts && notification.flags and skipped == 0 && !isOwnMessage(extras)))
+                .put("show", alerts && notification.flags and skipped == 0 && !isOwnMessage(notification))
+                .put("longText", if (longText == text) "" else longText)
+                .put("hidden", text.isNotEmpty() && text == hiddenText)
+                .put("picture", pictures.of(sbn)?.id ?: JSONObject.NULL))
         }
         return JSONObject()
             .put("type", "snapshot")
+            .put("certain", true)
             .put("apps", JSONArray(active.map { it.packageName }.distinct().sorted()))
             .put("items", items)
     }
 
     /** After a reply, apps repost the chat with your own message last. That isn't news. */
-    private fun isOwnMessage(extras: Bundle): Boolean {
-        val bundles = extras.getParcelableArray(Notification.EXTRA_MESSAGES, android.os.Parcelable::class.java)
-            ?: return false
-        val last = Notification.MessagingStyle.Message.getMessagesFromBundleArray(bundles)
-            .maxByOrNull { it.timestamp } ?: return false
+    private fun isOwnMessage(notification: Notification): Boolean {
+        val last = messages(notification).maxByOrNull { it.timestamp } ?: return false
         return last.senderPerson == null
+    }
+
+    /** What Android puts in place of a text with a login code. Null if this version has no such text. */
+    private val hiddenText: String? by lazy {
+        val system = android.content.res.Resources.getSystem()
+        @SuppressLint("DiscouragedApi")
+        val id = system.getIdentifier("redacted_notification_message", "string", "android")
+        id.takeIf { it != 0 }?.let { runCatching { system.getString(it) }.getOrNull() }
     }
 
     private fun replyAction(notification: Notification): Notification.Action? =

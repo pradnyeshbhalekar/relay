@@ -22,6 +22,7 @@ struct MainWindow: View {
     let notifications: NotificationMonitor
     let texts: TextMonitor
     let clipboard: ClipboardSync
+    let codes: LoginCodes
     let showCall: () -> Void
     let showPairing: () -> Void
     @AppStorage(Page.savedKey) private var page = Page.home
@@ -55,7 +56,7 @@ struct MainWindow: View {
     @ViewBuilder private var detail: some View {
         switch page {
         case .home:
-            HomePage(monitor: monitor, companion: companion, showCall: showCall, showPairing: showPairing)
+            HomePage(monitor: monitor, companion: companion, codes: codes, showCall: showCall, showPairing: showPairing)
         case .messages:
             MessagesView(texts: texts, monitor: monitor)
         case .calls:
@@ -67,7 +68,7 @@ struct MainWindow: View {
         case .notifications:
             NotificationsPage(notifications: notifications)
         case .settings:
-            SettingsPage(notifications: notifications, clipboard: clipboard, showPairing: showPairing)
+            SettingsPage(notifications: notifications, clipboard: clipboard, codes: codes, showPairing: showPairing)
         }
     }
 }

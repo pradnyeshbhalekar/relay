@@ -55,7 +55,14 @@ To reply, hover over a notification, click **Reply**, type and press **Send**.
 - Texts you send always go as SMS from the phone's number, even in RCS chats, and your carrier may charge for them.
 - Relay says a text was sent once the mobile network accepts it, not when it's delivered.
 - Reading a text on the Mac doesn't mark it as read on the phone. Group chats can only be read.
-- **Copy code** appears under texts with a login code. Android may hold back some specially formatted codes for three hours.
+- **Copy code** appears under texts with a login code.
+
+## Login codes
+
+- When a text with a login code arrives, the Mac shows the code in a notification. Click it to copy. The code also stays in the menu and on **Home** for 10 minutes.
+- For this, the phone sends its latest 50 texts to the Mac whenever they change, not only while **Messages** is open. To stop that, turn off **Show login codes from texts** in Relay's settings.
+- Android 15 and later hide codes in notifications from apps like Relay, and Android 17 holds back some specially formatted texts for three hours. To see codes in notifications anyway, connect a USB cable, click **Allow hidden codes** in Relay's settings, then restart the phone. These are undocumented Android settings, so an update may remove them.
+- That lets Relay on the phone read every notification Android marks as sensitive, and texts with codes right away. It still only sends notifications from the apps you chose. To undo it, run `adb shell appops set local.relay.companion RECEIVE_SENSITIVE_NOTIFICATIONS default`, and the same with `READ_OTP_SMS`.
 
 ## Battery, Ring phone and links
 
@@ -114,7 +121,7 @@ Relay can reach the phone on another network through [Tailscale](https://tailsca
 ## Good to know
 
 - Numbers can have 3 to 20 digits and an optional `+` at the start. Spaces and dashes are rejected.
-- Type a name or number to search the phone's contacts. Clicking one fills in its number; press **Call**.
+- Type a name or number to search the phone's contacts. Clicking one fills in its number; press **Call**. You can also use the keypad.
 - Contacts are read when the phone connects, and the companion app sends changes by itself.
 - When the phone rings, a call window appears with Accept and Decline, and the Mac plays Apple's Reflection ringtone.
 - The window shows the caller's contact name, or their number if they aren't in contacts. Hidden numbers show as "Unknown caller".
@@ -131,6 +138,7 @@ Relay can reach the phone on another network through [Tailscale](https://tailsca
 - If the other person declines, the phone may keep the call open while the network plays a message. Relay shows "Calling…" until the phone ends it, or you can click Hang up.
 - New notifications from Instagram, WhatsApp and Google Messages appear on the Mac right away. Choose apps under **Show notifications from** in Relay's settings.
 - Clearing or reading a notification on the phone also removes it from the Mac. Clearing it on the Mac leaves it on the phone.
+- Chat notifications show the sender's picture if the app includes one, and otherwise the app's icon. Pictures are only kept in memory, apart from the copy macOS keeps with each notification.
 - Notifications with a login code have a **Copy code** button.
 - Silent, ongoing and summary notifications are skipped, and so is anything the phone's Do Not Disturb holds back.
 - Notification text, including login codes, stays in the Mac's Notification Center until you clear it on either device.
@@ -145,6 +153,8 @@ Relay can reach the phone on another network through [Tailscale](https://tailsca
 - `Relay/MacDetails.swift`: the Mac's name and battery, for the phone
 - `Relay/PhoneNotification.swift`: a notification from the phone
 - `Relay/NotificationMonitor.swift`: finds new notifications and shows them on the Mac
+- `companion/.../Pictures.kt`: finds the sender's picture in a notification
+- `Relay/LoginCodes.swift`: finds login codes in new texts and notifications
 - `Relay/QRPairing.swift`: the pairing code and its window
 - `Relay/Companion.swift`: the encrypted link to the companion app
 - `Relay/ClipboardSync.swift`: copies to the phone automatically

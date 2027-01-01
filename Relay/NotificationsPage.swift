@@ -54,7 +54,15 @@ private struct NotificationSummary: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            AppIcon(app: item.app)
+            if let picture = item.picture.flatMap(AppStyle.picture) {
+                Image(nsImage: picture).resizable().interpolation(.high)
+                    .frame(width: 32, height: 32)
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                    .overlay(alignment: .bottomTrailing) { AppIcon(app: item.app, size: 15).offset(x: 4, y: 4) }
+                    .accessibilityHidden(true)
+            } else {
+                AppIcon(app: item.app)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(item.title.isEmpty ? AppStyle.name(of: item.app) : item.title).fontWeight(.semibold).lineLimit(1)
@@ -86,7 +94,7 @@ private struct NotificationRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             NotificationSummary(item: item)
-            let code = TextMonitor.loginCode(in: item.text)
+            let code = item.loginCode
             if code != nil || item.canReply {
                 VStack(alignment: .leading, spacing: 8) {
                     if let code { Button("Copy code \(code)") { NotificationMonitor.copy(code) } }

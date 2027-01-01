@@ -20,25 +20,16 @@ struct CallsPage: View {
         return monitor.contacts.filter { $0.name.localizedStandardContains(typed) || $0.number.contains(typed) }
     }
 
+    private var typedName: String? { PhoneNumber.contactName(for: PhoneNumber.tidyNumber(typed), in: monitor.contacts) }
+
     var body: some View {
-        VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 12) {
-                if monitor.hasCall {
-                    CurrentCall(monitor: monitor, showCall: showCall)
-                } else if monitor.isConnected && companion.calls == nil {
-                    AllowCalls(companion: companion)
-                    if let error = companion.setupError { ErrorText(error.message) }
-                }
-                dialer
-                if let error = monitor.actionError, !error.isAboutSending {
-                    ErrorText(error.message)
-                } else if monitor.wasNotAnswered {
-                    Text("Not answered").foregroundStyle(.secondary)
-                }
-            }
-            .padding(16)
+        HStack(spacing: 0) {
+            contacts.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
-            contacts
+            // Scrolls only if messages make it taller than the window.
+            ScrollView { phone.padding(.horizontal, 20).padding(.vertical, 16) }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(width: 290)
         }
         .onAppear { isTyping = true }
         .toolbar {
@@ -48,20 +39,101 @@ struct CallsPage: View {
         }
     }
 
-    private var dialer: some View {
-        HStack {
+    private var phone: some View {
+        VStack(spacing: 14) {
+            if monitor.hasCall {
+                CurrentCall(monitor: monitor, showCall: showCall)
+            } else if monitor.isConnected && companion.calls == nil {
+                AllowCalls(companion: companion)
+                if let error = companion.setupError { ErrorText(error.message) }
+            }
+            display
+            if let error = monitor.actionError, !error.isAboutSending {
+                ErrorText(error.message)
+            } else if monitor.wasNotAnswered {
+                Text("Not answered").foregroundStyle(.secondary)
+            }
+            // The call window has its own keypad, which plays tones.
+            if !monitor.hasCall { keypad }
+            actions
+        }
+    }
+
+    private var display: some View {
+        VStack(spacing: 2) {
             TextField("Name or number", text: $number)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain)
+                .font(.system(size: typed.count > 13 ? 18 : 25, weight: .medium).monospacedDigit())
+                .multilineTextAlignment(.center)
                 .focused($isTyping)
                 .onSubmit(pressedReturn)
                 .onExitCommand { number = "" }
-            Button { dial() } label: { Label("Call", systemImage: "phone.fill") }
-                .buttonStyle(.borderedProminent).tint(.green).disabled(!canDial)
-            Button { text(typed) } label: { Label("Text", systemImage: "message.fill") }
+                .frame(height: 34)
+            // Always there, so the keypad doesn't move.
+            Text(typedName ?? " ").font(.callout).foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+
+    private var keypad: some View {
+        Grid(horizontalSpacing: 18, verticalSpacing: 8) {
+            ForEach([["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"], ["+", "0", "⌫"]], id: \.self) { row in
+                GridRow { ForEach(row, id: \.self, content: key) }
+            }
+        }
+    }
+
+    private func key(_ key: String) -> some View {
+        let isDelete = key == "⌫"
+        return Button { press(key) } label: {
+            VStack(spacing: 0) {
+                if isDelete {
+                    Image(systemName: "delete.left").font(.title3)
+                } else {
+                    Text(key).font(.system(size: 23, weight: .regular))
+                    if let letters = Self.letters[key] {
+                        Text(letters).font(.system(size: 9, weight: .semibold)).tracking(1.5).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .frame(width: 56, height: 56)
+            .background(.primary.opacity(isDelete ? 0 : 0.08), in: Circle())
+            .contentShape(Circle())
+        }
+        .buttonStyle(FadingButtonStyle())
+        .buttonRepeatBehavior(isDelete ? .enabled : .disabled)
+        .disabled(isDelete && number.isEmpty)
+        .accessibilityLabel(isDelete ? "Delete" : key == "+" ? "Plus" : key)
+    }
+
+    private static let letters = [
+        "2": "ABC", "3": "DEF", "4": "GHI", "5": "JKL", "6": "MNO", "7": "PQRS", "8": "TUV", "9": "WXYZ",
+    ]
+
+    private func press(_ key: String) {
+        if key == "⌫" {
+            number = String(number.dropLast())
+        } else {
+            // A name being searched for can't become part of a number.
+            number = typed.contains(where: \.isLetter) ? key : typed + key
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 10) {
+            Button { text(typed) } label: { action("Text", "message.fill", .primary.opacity(0.08), .primary) }
                 .disabled(companion.state != .connected || !PhoneNumber.isValidNumber(typed))
                 .help("Opens the conversation. Nothing is sent until you press Send there.")
+            Button { dial() } label: { action("Call", "phone.fill", .green, .white) }
+                .disabled(!canDial)
         }
-        .controlSize(.large)
+        .buttonStyle(FadingButtonStyle())
+    }
+
+    private func action(_ title: String, _ symbol: String, _ fill: Color, _ color: Color) -> some View {
+        Label(title, systemImage: symbol).font(.body.weight(.semibold)).foregroundStyle(color)
+            .frame(maxWidth: .infinity, minHeight: 42)
+            .background(fill, in: Capsule())
+            .contentShape(Capsule())
     }
 
     private var contacts: some View {
@@ -69,6 +141,7 @@ struct CallsPage: View {
         List(matches) { contact in
             Button { number = contact.number; isTyping = true } label: { row(for: contact) }
                 .buttonStyle(.plain)
+                .listRowBackground(contact.number == typed ? RoundedRectangle(cornerRadius: 8).fill(Color.brand.opacity(0.18)) : nil)
                 .accessibilityHint("Fills in the number")
         }
         .overlay { if matches.isEmpty { noContacts } }
@@ -76,14 +149,17 @@ struct CallsPage: View {
 
     private func row(for contact: Contact) -> some View {
         HStack {
-            Text(contact.name).lineLimit(1)
+            Avatar(name: contact.name, size: 32)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(contact.name).lineLimit(1)
+                Text(contact.number).font(.callout).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+            }
+            Spacer(minLength: 4)
             if contact.isFavorite {
                 Image(systemName: "star.fill").font(.caption).foregroundStyle(.yellow).accessibilityLabel("Favorite")
             }
-            Spacer()
-            Text(contact.number).foregroundStyle(.secondary).monospacedDigit().layoutPriority(1)
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, 4)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }

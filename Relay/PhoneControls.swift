@@ -98,6 +98,31 @@ struct CurrentCall: View {
     }
 }
 
+/// The newest login code, ready to copy.
+struct LoginCodeRow: View {
+    let code: LoginCodes.Code
+    @State private var copied: LoginCodes.Code?
+
+    var body: some View {
+        GroupBox {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(code.code).font(.title2.weight(.semibold).monospacedDigit()).textSelection(.enabled)
+                    Text("Login code from \(code.source)").font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).help(code.source)
+                }
+                Spacer()
+                Button(copied == code ? "Copied" : "Copy") {
+                    NotificationMonitor.copy(code.code)
+                    copied = code
+                }
+                .accessibilityLabel("Copy login code")
+            }
+            .padding(6)
+        }
+    }
+}
+
 struct QuickActions: View {
     let monitor: PhoneMonitor
     let companion: Companion

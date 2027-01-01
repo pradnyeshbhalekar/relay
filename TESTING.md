@@ -22,7 +22,13 @@ Everything here passes with a simulated phone but hasn't been tried for real. Ti
 - [ ] Messages tab: **Copy code** copies the right login code
 - [ ] A notification cleared on the phone also disappears from the Mac
 - [ ] A login code notification has **Copy code**, and it copies the right code
-- [ ] A new login code shows in full in the Mac notification, not hidden by Android
+- [ ] With the Messages page closed, a login code text shows **Login code** on the Mac. Clicking it copies the code
+- [ ] WhatsApp, Instagram and Gmail: the notification on the Mac shows the sender's picture, also on the Notifications page
+- [ ] Turn Do Not Disturb on and off on the phone: notifications already shown don't alert again
+- [ ] Clear the phone's last notification: it also goes from the Mac
+- [ ] The code also shows in the menu and on Home, and is gone after 10 minutes
+- [ ] Settings: **Allow hidden codes** with the cable connected, then restart the phone. Codes in notifications now show in full
+- [ ] Calls page: enter a number with the keypad, delete with a long press, and call it
 - [ ] Phone: in Relay's settings, turn on **Links and Ring my phone**
 - [ ] The battery level matches the phone, and shows a bolt while charging
 - [ ] **Ring phone** works, then again with the phone on silent, on Do Not Disturb, and locked

@@ -18,6 +18,39 @@ struct AppIcon: View {
     }
 }
 
+/// A person's initials, or a symbol when there's only a number.
+struct Avatar: View {
+    let name: String
+    let size: CGFloat
+
+    private var initials: String {
+        guard name != "Unknown caller" else { return "" }
+        return name.split(separator: " ").prefix(2)
+            .compactMap(\.first).filter(\.isLetter).map { $0.uppercased() }.joined()
+    }
+
+    var body: some View {
+        Circle().fill(Color.brand.gradient).frame(width: size, height: size).overlay {
+            if initials.isEmpty {
+                Image(systemName: "person.fill").font(.system(size: size * 0.42))
+            } else {
+                Text(initials).font(.system(size: size * 0.38, weight: .bold))
+            }
+        }
+        .foregroundStyle(.white)
+        .accessibilityHidden(true)
+    }
+}
+
+struct FadingButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(!isEnabled ? 0.4 : configuration.isPressed ? 0.7 : 1)
+    }
+}
+
 struct ErrorText: View {
     let message: String
     init(_ message: String) { self.message = message }
@@ -43,7 +76,7 @@ extension Companion {
     var statusText: String {
         switch state {
         case .connected: isAway ? "Connected, away" : "Connected"
-        case .searching: "Looking for phone…"
+        case .searching: isBlocked ? "Local network blocked" : "Looking for phone…"
         case .notPaired: "Not paired"
         }
     }

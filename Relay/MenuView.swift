@@ -4,6 +4,7 @@ import SwiftUI
 struct MenuView: View {
     let monitor: PhoneMonitor
     let companion: Companion
+    let codes: LoginCodes
     let showCall: () -> Void
     let showPairing: () -> Void
     let showWindow: () -> Void
@@ -16,6 +17,7 @@ struct MenuView: View {
             } else if monitor.wasNotAnswered {
                 Text("Not answered").foregroundStyle(.secondary)
             }
+            if let code = codes.latest { LoginCodeRow(code: code) }
             if companion.state == .notPaired {
                 Button(action: showPairing) { Text("Pair phone").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent)

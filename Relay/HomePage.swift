@@ -3,6 +3,7 @@ import SwiftUI
 struct HomePage: View {
     let monitor: PhoneMonitor
     let companion: Companion
+    let codes: LoginCodes
     let showCall: () -> Void
     let showPairing: () -> Void
     @State private var isDropping = false
@@ -13,6 +14,7 @@ struct HomePage: View {
         VStack(spacing: 28) {
             status
             if monitor.hasCall { CurrentCall(monitor: monitor, showCall: showCall) }
+            if let code = codes.latest { LoginCodeRow(code: code) }
             if companion.state == .notPaired {
                 Button("Pair phone", action: showPairing)
                     .buttonStyle(.borderedProminent).tint(.brand).controlSize(.large)

@@ -147,6 +147,8 @@ final class Companion {
     private(set) var fileProgress: Double?
 
     @ObservationIgnored var onSnapshot: (NotificationSnapshot) -> Void = { _ in }
+    /// Comes before the notifications that use it.
+    @ObservationIgnored var onPicture: (_ id: String, _ picture: Data) -> Void = { _, _ in }
     @ObservationIgnored var onApp: (_ app: String, _ name: String, _ icon: Data?) -> Void = { _, _, _ in }
     /// Called when calls change, and when the connection starts or ends.
     @ObservationIgnored var onCalls: () -> Void = {}
@@ -181,6 +183,8 @@ final class Companion {
 
     @ObservationIgnored private let file: URL
     @ObservationIgnored private var pairing: CompanionPairing?
+    /// Whether macOS, not the network, is keeping Relay from the phone.
+    private(set) var isBlocked = false
     @ObservationIgnored private var browser: NWBrowser?
     @ObservationIgnored private var endpoint: NWEndpoint?
     @ObservationIgnored private var connection: NWConnection?
@@ -591,6 +595,7 @@ final class Companion {
                 // Waiting means it was refused or there's no route. keepUp() tries again in a few seconds.
                 case .failed, .cancelled, .waiting:
                     if isAttempt {
+                        if new.currentPath?.unsatisfiedReason == .localNetworkDenied { self.isBlocked = true }
                         self.attempts.removeAll { $0 === new }
                         new.cancel()
                         if self.attempts.isEmpty { self.attemptAway() }
@@ -615,6 +620,7 @@ final class Companion {
         }
         guard let pairing else { return new.cancel() }
         connection = new
+        isBlocked = false
         self.isAway = isAway
         received = Data()
         lastHeard = .now
@@ -666,13 +672,15 @@ final class Companion {
         struct Item: Decodable {
             let app, key, conversation, title, text, when: String
             let canReply, show: Bool
+            var longText, picture: String?
+            var hidden: Bool?
         }
         struct Person: Decodable {
             let name, number: String
             let favorite: Bool
         }
         let type: String
-        var allowed, failed: Bool?
+        var allowed, failed, certain: Bool?
         var chats: [TextChat]?
         var calls: [PhoneCall]?
         var audio: CallAudio?
@@ -743,8 +751,14 @@ final class Companion {
                 notifications: (message.items ?? []).map {
                     PhoneNotification(
                         app: $0.app, key: $0.key, title: $0.title, text: $0.text, when: $0.when,
-                        conversation: $0.conversation, canReply: $0.canReply, shouldAlert: $0.show)
-                }))
+                        conversation: $0.conversation, canReply: $0.canReply, shouldAlert: $0.show,
+                        longText: $0.longText ?? "",
+                        isHidden: $0.hidden == true || $0.text == "Sensitive notification content hidden",
+                        picture: $0.picture)
+                },
+                isCertain: message.certain == true))
+        case "picture":
+            if let id = message.id, let data = message.icon.flatMap({ Data(base64Encoded: $0) }) { onPicture(id, data) }
         case "app":
             if let app = message.app, let name = message.name {
                 onApp(app, name, message.icon.flatMap { Data(base64Encoded: $0) })

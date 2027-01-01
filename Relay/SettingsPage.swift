@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsPage: View {
     let notifications: NotificationMonitor
     @Bindable var clipboard: ClipboardSync
+    @Bindable var codes: LoginCodes
     let showPairing: () -> Void
 
     var body: some View {
@@ -14,6 +15,21 @@ struct SettingsPage: View {
                 if clipboard.needsPermission {
                     Hint("In System Settings > Privacy & Security, always allow Relay to paste from other apps.")
                 }
+            }
+            Section("Login codes") {
+                Toggle("Show login codes from texts", isOn: $codes.isOn)
+                    .help("Your phone sends its latest texts to this Mac as they arrive, so Relay can find codes in them")
+                HStack {
+                    Hint(codes.hasAllowedHidden
+                        ? "Allowed. Restart the phone to finish."
+                        : "If Android hides codes in notifications, connect a USB cable and allow them once.")
+                    Spacer()
+                    if !codes.hasAllowedHidden {
+                        Button("Allow hidden codes") { codes.allowHidden() }.disabled(codes.isAllowingHidden)
+                            .help("Lets Relay on the phone read notifications Android marks as sensitive, and texts with codes right away")
+                    }
+                }
+                if let error = codes.allowError { ErrorText(error.message) }
             }
             Section("Show notifications from") {
                 if !notifications.isAllowed {

@@ -8,7 +8,7 @@ struct RelayApp: App {
     var body: some Scene {
         Window("Relay", id: "main") {
             MainWindow(monitor: delegate.monitor, notifications: delegate.notifications, texts: delegate.texts,
-                clipboard: delegate.clipboard,
+                clipboard: delegate.clipboard, codes: delegate.codes,
                 showCall: { delegate.callWindow.show() },
                 showPairing: { delegate.pairingWindow.show() })
         }
@@ -49,7 +49,7 @@ private struct MenuBarMenu: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        MenuView(monitor: delegate.monitor, companion: delegate.companion,
+        MenuView(monitor: delegate.monitor, companion: delegate.companion, codes: delegate.codes,
             showCall: { delegate.callWindow.show() },
             showPairing: { delegate.pairingWindow.show() },
             showWindow: {
@@ -149,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private(set) lazy var monitor = PhoneMonitor(companion: companion)
     private(set) lazy var notifications = NotificationMonitor(companion: companion)
     private(set) lazy var texts = TextMonitor(companion: companion)
+    private(set) lazy var codes = LoginCodes(texts: texts)
     private(set) lazy var clipboard = ClipboardSync(companion: companion)
     private(set) lazy var pairingWindow = PairingWindow(companion: companion)
     private var batteryWarning = BatteryWarning()
@@ -181,6 +182,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 NotificationMonitor.showLowBattery(level)
             }
         }
+        codes.onTextCode = { [monitor] in
+            NotificationMonitor.showCode($0, from: PhoneNumber.contactName(for: $0.source, in: monitor.contacts) ?? $0.source)
+        }
+        notifications.onNew = { [codes, notifications] item in
+            guard item.isHidden else {
+                if codes.takeNotification(item) { NotificationMonitor.showOnMac(item) }
+                return
+            }
+            Task {
+                // It may also have been cleared on the phone while waiting.
+                if await !codes.cameAsText(item), notifications.current.contains(where: { $0.key == item.key }) {
+                    NotificationMonitor.showHidden(item)
+                }
+            }
+        }
+        codes.start()
         monitor.onMissedCall = { NotificationMonitor.showMissedCall(from: $0) }
         monitor.start()
 
@@ -210,7 +227,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
         let content = response.notification.request.content
-        if response.actionIdentifier == NotificationMonitor.copyAction {
+        let isCopyClick = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+            && content.userInfo["copiesOnClick"] as? Bool == true
+        if isCopyClick || response.actionIdentifier == NotificationMonitor.copyAction {
             if let code = content.userInfo["code"] as? String { await NotificationMonitor.copy(code) }
             return
         }

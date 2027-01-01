@@ -1,8 +1,8 @@
 import Foundation
 import Network
 
-/// The two things Android only allows through adb: controlling calls, which is needed once, and moving
-/// a call's sound to the Mac, which is needed after each phone restart. Relay uses adb for nothing else.
+/// The things Android only allows through adb: controlling calls and seeing hidden login codes, which are
+/// needed once, and moving a call's sound to the Mac, which is needed after each phone restart. Relay uses adb for nothing else.
 enum PhoneSetup {
     private static let paths = ["/opt/homebrew/bin/adb", "/usr/local/bin/adb"]
     /// A separate adb server for Wi-Fi, so this never disturbs one you're using.
@@ -16,8 +16,20 @@ enum PhoneSetup {
     /// In the background, so the app never freezes while waiting.
     @concurrent
     static func allowCalls() async throws {
+        try allow("MANAGE_ONGOING_CALLS")
+    }
+
+    /// Android 15 and later replace notifications that have a login code with a placeholder.
+    @concurrent
+    static func allowHiddenCodes() async throws {
+        try allow("RECEIVE_SENSITIVE_NOTIFICATIONS")
+        // Android 17 also holds back some texts with codes. Older versions don't have this one.
+        do { try allow("READ_OTP_SMS") } catch RelayError.commandFailed {}
+    }
+
+    private static func allow(_ operation: String) throws {
         // "-d" is the phone on the cable, never one connected over Wi-Fi.
-        let result = try run(["-d", "shell", "appops set local.relay.companion MANAGE_ONGOING_CALLS allow"])
+        let result = try run(["-d", "shell", "appops set local.relay.companion \(operation) allow"])
         if result.output.contains("unauthorized") { throw RelayError.cableNotAllowed }
         if result.output.contains("no devices") { throw RelayError.cableMissing }
         // "appops" can report an error and still exit normally.

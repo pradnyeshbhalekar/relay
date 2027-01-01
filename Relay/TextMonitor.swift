@@ -39,8 +39,15 @@ final class TextMonitor {
     private(set) var isSending = false
     /// How many views show texts right now. Counted, because a new one can appear before the old one goes.
     var viewers = 0 {
-        didSet { companion.wantsTexts = viewers > 0 }
+        didSet { updateWatching() }
     }
+    /// Keeps texts coming while no view shows them, so a login code is noticed right away.
+    @ObservationIgnored var watchesForCodes = false {
+        didSet { updateWatching() }
+    }
+    /// Called once for each text that just arrived.
+    @ObservationIgnored var onNewText: (_ message: TextChat.Message, _ sender: String) -> Void = { _, _ in }
+    @ObservationIgnored private var seen: Set<String> = []
     var target: Target? {
         didSet { if target != oldValue { sendError = nil } }
     }
@@ -76,6 +83,8 @@ final class TextMonitor {
             && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private func updateWatching() { companion.wantsTexts = viewers > 0 || watchesForCodes }
+
     func reload() { companion.reloadTexts() }
 
     /// Sends once. If the result is unclear the draft stays, with a warning instead of a retry.
@@ -97,26 +106,45 @@ final class TextMonitor {
             chats = new
             hasLoaded = true
             loadError = nil
+            announce(new)
         case .failure(let error):
             loadError = error
         }
     }
 
-    /// Finds a login code: a 4 to 8 digit number in a text that talks about a code.
+    private func announce(_ chats: [TextChat]) {
+        let before = seen
+        seen = Set(chats.flatMap(\.messages).map(\.id))
+        for chat in chats {
+            for message in chat.messages where !message.isMine && !before.contains(message.id) {
+                // Leaves out old texts, which all look new when Relay starts.
+                guard Date.now.timeIntervalSince(message.sentAt) < 300 else { continue }
+                onNewText(message, chat.numbers.joined(separator: ", "))
+            }
+        }
+    }
+
+    /// Finds a login code: 4 to 8 digits, or two groups of three, in a text that talks about a code.
     nonisolated static func loginCode(in text: String) -> String? {
         let all = NSRange(text.startIndex..., in: text)
         func ranges(_ pattern: String) -> [NSRange] {
             (try? NSRegularExpression(pattern: pattern, options: .caseInsensitive))?
                 .matches(in: text, range: all).map(\.range) ?? []
         }
-        let words = ranges(#"\b(otp|code|passcode|password|pin|verification)\b"#)
+        let words = ranges(#"\b(otp|code|passcode|password|pin|verification|2fa)\b"#)
         // Skips amounts, longer numbers, and masked ones such as XX1234.
-        let numbers = ranges(#"(?<![\d.,₹$€£*xX])(?<!inr )(?<!rs )[0-9]{4,8}(?![.,]?\d)"#)
+        let numbers = ranges(#"(?<![\d.,₹$€£*xX])(?<!inr )(?<!rs )(?<!\d-)[0-9]{4,8}(?![.,]?\d)"#)
+            // 123-456 or 123 456, but not part of a phone number.
+            + ranges(#"(?<![\d.,₹$€£*xX+])(?<!\d[- )])(?<!inr )(?<!rs )[0-9]{3}[- ][0-9]{3}(?![-., ]?\d)"#)
         let nearest = numbers.min { a, b in
             func distance(_ range: NSRange) -> Int { words.map { abs($0.location - range.location) }.min() ?? 0 }
-            return distance(a) < distance(b)
+            // "Your code for the 2026 plan is 583921" isn't about 2026.
+            func isYear(_ range: NSRange) -> Bool {
+                Range(range, in: text).map { text[$0].count == 4 && ["19", "20"].contains(text[$0].prefix(2)) } ?? false
+            }
+            return isYear(a) != isYear(b) ? isYear(b) : distance(a) < distance(b)
         }
         guard !words.isEmpty, let nearest, let range = Range(nearest, in: text) else { return nil }
-        return String(text[range])
+        return text[range].filter(\.isNumber)
     }
 }
