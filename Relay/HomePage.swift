@@ -61,7 +61,7 @@ struct HomePage: View {
     private var hint: String? {
         switch companion.state {
         case .connected: nil
-        case .searching where companion.usesAway: "Check that it's on, and on this Wi-Fi or connected to Tailscale."
+        case .searching where companion.usesAway: "Check that it's on, and on this Wi-Fi or connected to the internet."
         case .searching: "Check that it's on, and on the same Wi-Fi as this Mac."
         case .notPaired: "Relay shows a code to scan with your phone."
         }

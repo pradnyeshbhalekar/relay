@@ -6,3 +6,7 @@ companion/.kotlin/
 companion/app/build/
 companion/local.properties
 __pycache__/
+
+# The online link
+server/node_modules/
+server/.wrangler/

@@ -9,20 +9,8 @@ struct CompanionPairing: Codable, Equatable, Sendable {
     let fingerprint: String
     /// Where the phone was last reached, for networks that block Bonjour.
     var host: String?
-    /// Its address on Tailscale, for when the two aren't on the same network.
-    var away: String?
     /// What the phone calls itself, such as "Pixel 10a". Decides which picture to show.
     var model: String?
-}
-
-/// Tailscale connects your own devices to each other, wherever they are.
-enum Tailscale {
-    static func isAddress(_ text: String) -> Bool {
-        guard let bytes = IPv4Address(text)?.rawValue, bytes.count == 4 else { return false }
-        return bytes[bytes.startIndex] == 100 && bytes[bytes.startIndex + 1] & 0xC0 == 64
-    }
-
-    static var isOnMac: Bool { QRPairing.addresses(on: ["utun"]).contains(where: isAddress) }
 }
 
 /// A call reported by the companion app.
@@ -68,7 +56,6 @@ struct PhoneInfo: Equatable, Sendable {
     let isRinging: Bool
     /// False if the phone has an older companion app, without clipboard and files.
     var canShare = false
-    var hasTailscale = false
     /// True on mobile data, or a hotspot that counts as it.
     var isMetered = false
 }
@@ -107,7 +94,7 @@ extension PhoneStatus {
     }
 }
 
-/// The encrypted connection to the companion app on the phone, over the local network.
+/// The encrypted connection to the companion app on the phone, over the local network or [OnlineLink].
 @MainActor @Observable
 final class Companion {
     enum State: Equatable { case notPaired, searching, connected }
@@ -122,16 +109,19 @@ final class Companion {
     private(set) var state = State.notPaired
     /// Known from the last connection, so also while the phone is away.
     private(set) var phoneModel: String?
-    /// Connected through Tailscale instead of the home network.
+    /// Connected over the internet instead of the home network.
     private(set) var isAway = false
     /// Off until you turn it on in the menu.
     var usesAway = UserDefaults.standard.bool(forKey: "usesAway") {
         didSet {
             guard usesAway != oldValue else { return }
             UserDefaults.standard.set(usesAway, forKey: "usesAway")
-            if isAway || state == .searching {
-                disconnect()
-                connect()
+            sendDetails()
+            guard isAway else { return updateOnline() }
+            Task {
+                // So the phone still hears that it's off.
+                try? await Task.sleep(for: .seconds(1))
+                updateOnline()
             }
         }
     }
@@ -168,6 +158,9 @@ final class Companion {
     @ObservationIgnored var onDisconnected: () -> Void = {}
     /// What the phone shows about this Mac. Nothing is sent while this gives nil.
     @ObservationIgnored var macDetails: () -> MacDetails? = { nil }
+    /// What the phone doesn't have to send again over mobile data.
+    @ObservationIgnored var knownApps: () -> [String] = { [] }
+    @ObservationIgnored var hasContacts: () -> Bool = { false }
     @ObservationIgnored var isMacRinging = false {
         didSet { if isMacRinging != oldValue { sendDetails() } }
     }
@@ -192,9 +185,12 @@ final class Companion {
     @ObservationIgnored var usualPort: NWEndpoint.Port = 47110
     @ObservationIgnored private var attempts: [NWConnection] = []
     @ObservationIgnored private var attemptsBegan = Date.distantPast
-    @ObservationIgnored private var awayPlace: NWEndpoint?
-    @ObservationIgnored var isAwayAddress = Tailscale.isAddress
-    /// How often to look for the phone at home while connected through Tailscale, in seconds.
+    @ObservationIgnored private let online = OnlineLink()
+    @ObservationIgnored var onlineServer = { OnlineLink.server }
+    @ObservationIgnored private var searchBegan = Date.now
+    /// How long to only look at home before also trying the internet, in seconds.
+    @ObservationIgnored var homeHeadStart = 6.0
+    /// How often to look for the phone at home while connected over the internet, in seconds.
     @ObservationIgnored var homeCheck = 30.0
     @ObservationIgnored private var pathMonitor: NWPathMonitor?
     @ObservationIgnored private var sentDetails: MacDetails?
@@ -208,11 +204,20 @@ final class Companion {
         self.file = file
         pairing = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(CompanionPairing.self, from: $0) }
         phoneModel = pairing?.model
+        online.onOpen = { [weak self] in
+            guard let self, connection == nil else { return }
+            attempt($0, isAway: true)
+        }
+        online.onClosed = { [weak self] in
+            guard let self, isAway else { return }
+            disconnect()
+        }
     }
 
     func start() {
         guard pairing != nil else { return }
         state = .searching
+        searchBegan = .now
         onCalls()
         startBrowser()
         watchNetwork()
@@ -248,6 +253,7 @@ final class Companion {
     /// Switches to a newly paired phone.
     func adopt(_ new: CompanionPairing) throws {
         try save(new)
+        online.stop()
         disconnect()
         pairing = new
         phoneModel = new.model
@@ -259,6 +265,7 @@ final class Companion {
     /// Checks the connection right away after sleep or a network change, instead of waiting for it to time out.
     func checkConnection() {
         guard pairing != nil else { return }
+        online.check()
         guard state == .connected, let current = connection else {
             // Several network changes can come at once, and shouldn't keep cutting off a new attempt.
             guard attempts.isEmpty || Date.now.timeIntervalSince(attemptsBegan) > 2 else { return }
@@ -333,7 +340,10 @@ final class Companion {
     func setOutput(_ id: String) async throws { try await callRequest("output", ["output": id]) }
     func sendTone(_ key: String, call: String) async throws { try await callRequest("tone", ["call": call, "key": key]) }
 
-    func startSound(_ session: String) async throws { try await callRequest("soundStart", ["session": session]) }
+    func startSound(_ session: String) async throws {
+        guard !isAway else { throw RelayError.homeOnly }
+        try await callRequest("soundStart", ["session": session])
+    }
     func stopSound(_ session: String) { send(["type": "soundStop", "session": session]) }
     func saveSoundSecret(_ secret: String) async throws { try await callRequest("soundSecret", ["secret": secret]) }
     func sendSound(_ piece: Data) { send(["type": "sound", "data": piece.base64EncodedString()]) }
@@ -370,6 +380,7 @@ final class Companion {
 
     private func sendFile(_ url: URL) async throws {
         guard state == .connected else { throw RelayError.phoneNotFound }
+        guard !isAway else { throw RelayError.homeOnly }
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let total = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
@@ -456,15 +467,13 @@ final class Companion {
     }
 
     /// The phone's own word is better than the address it was reached at, which can be a temporary one.
-    private func remember(home: String?, away: String?, model: String?) {
+    private func remember(home: String?, model: String?) {
         guard var pairing else { return }
         if let home, IPv4Address(home) != nil {
             pairing.host = home
         } else if !isAway, let host = connection?.remoteHost {
             pairing.host = host
         }
-        // Kept while Tailscale is off, because it stays the same.
-        if let away, isAwayAddress(away) { pairing.away = away }
         // An older phone app doesn't say.
         if let model = model.map({ String($0.prefix(60)) }), !model.isEmpty { pairing.model = model }
         phoneModel = pairing.model
@@ -509,30 +518,33 @@ final class Companion {
     private func keepUp() {
         if browser == nil { startBrowser() }
         if !attempts.isEmpty && Date.now.timeIntervalSince(attemptsBegan) > 10 { stopAttempts() }
+        updateOnline()
         guard connection != nil else { return connect() }
         let silence = Date.now.timeIntervalSince(lastHeard)
-        // Asks less often over mobile data, to save the phone's battery.
-        if silence > (isAway ? 50 : 25) || (state != .connected && silence > 10) {
+        // Each question wakes the phone's mobile data. Over the internet, OnlineLink notices most problems itself.
+        if silence > (isAway ? 930 : 25) || (state != .connected && silence > 10) {
             disconnect()
             return connect()
         }
-        if state == .connected && silence > (isAway ? 25 : 10) { send(["type": "ping"]) }
+        if state == .connected && silence > (isAway ? 900 : 10) { send(["type": "ping"]) }
         if macDetails() != sentDetails { sendDetails() }
         if isAway && Date.now.timeIntervalSince(attemptsBegan) > homeCheck { lookForHome() }
     }
 
     /// Tries every place the phone could be at once, because any of them can be out of date and slow to fail.
     private func connect() {
-        guard connection == nil, attempts.isEmpty, let pairing else { return }
+        guard connection == nil, attempts.isEmpty, pairing != nil else { return }
         attemptsBegan = .now
-        awayPlace = usesAway ? pairing.away.map(place) : nil
         attemptHome()
-        guard !attempts.isEmpty else { return attemptAway() }
-        // A head start, because home is faster.
-        let began = attemptsBegan
-        Task {
-            try? await Task.sleep(for: .seconds(1.5))
-            if attemptsBegan == began { attemptAway() }
+    }
+
+    /// Only used while the phone can't be found at home.
+    private func updateOnline() {
+        guard usesAway, let pairing, let server = onlineServer(), isAway || state == .searching else {
+            return online.stop()
+        }
+        if isAway || Date.now.timeIntervalSince(searchBegan) > homeHeadStart {
+            online.start(server: server, key: OnlineLink.key(token: pairing.token))
         }
     }
 
@@ -540,12 +552,6 @@ final class Companion {
 
     private func attemptHome() {
         for home in [endpoint, pairing?.host.map(place)].compactMap({ $0 }) { attempt(home, isAway: false) }
-    }
-
-    private func attemptAway() {
-        guard connection == nil, let place = awayPlace else { return }
-        awayPlace = nil
-        attempt(place, isAway: true)
     }
 
     /// Switches back to the home network when the phone is there. Never in the middle of something.
@@ -562,7 +568,6 @@ final class Companion {
     private func stopAttempts() {
         let old = attempts
         attempts = []
-        awayPlace = nil
         old.forEach { $0.cancel() }
     }
 
@@ -598,7 +603,6 @@ final class Companion {
                         if new.currentPath?.unsatisfiedReason == .localNetworkDenied { self.isBlocked = true }
                         self.attempts.removeAll { $0 === new }
                         new.cancel()
-                        if self.attempts.isEmpty { self.attemptAway() }
                     } else if self.connection === new {
                         self.disconnect()
                     }
@@ -622,9 +626,12 @@ final class Companion {
         connection = new
         isBlocked = false
         self.isAway = isAway
+        if !isAway { online.stop() }
         received = Data()
         lastHeard = .now
-        send(["type": "auth", "token": pairing.token])
+        var auth: [String: Any] = ["type": "auth", "token": pairing.token]
+        if isAway { auth["knows"] = ["apps": knownApps(), "contacts": hasContacts()] as [String: Any] }
+        send(auth)
         sendChosenApps()
         sendDetails()
         if wantsTexts { reloadTexts() }
@@ -637,6 +644,7 @@ final class Companion {
         connection = nil
         old?.cancel()
         isAway = false
+        if state == .connected { searchBegan = .now }
         if pairing != nil { state = .searching }
         for id in Array(requests.keys) { finish(id, .dropped) }
         dropFile()
@@ -688,7 +696,7 @@ final class Companion {
         var data: Data?
         var size: Int?
         var shares, metered: Bool?
-        var home, away, model: String?
+        var home, model: String?
         var session: String?
         var battery: Int?
         var charging, ringing, on: Bool?
@@ -713,9 +721,9 @@ final class Companion {
             let new = PhoneInfo(
                 battery: message.battery.flatMap { (0...100).contains($0) ? $0 : nil },
                 isCharging: message.charging == true, isRinging: message.ringing == true,
-                canShare: message.shares == true, hasTailscale: message.away.map(isAwayAddress) == true,
+                canShare: message.shares == true,
                 isMetered: message.metered == true)
-            remember(home: message.home, away: message.away, model: message.model)
+            remember(home: message.home, model: message.model)
             info = new
             onInfo(new)
         case "link":
@@ -829,6 +837,7 @@ final class Companion {
         send([
             "type": "mac", "name": details.name, "battery": details.battery ?? NSNull(),
             "charging": details.isCharging, "canRing": true, "ringing": isMacRinging,
+            "online": usesAway ? onlineServer()?.absoluteString ?? "" : "",
         ])
     }
 

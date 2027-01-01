@@ -39,6 +39,7 @@ final class NotificationMonitor {
         companion.onSnapshot = { [weak self] in self?.take($0) }
         companion.onPicture = { AppStyle.learnPicture($0, $1) }
         companion.onApp = { AppStyle.learn($0, name: $1, icon: $2) }
+        companion.knownApps = { AppStyle.knownApps }
     }
 
     /// Apps to list in Settings, by name.
@@ -287,6 +288,8 @@ enum AppStyle {
         learned[app] = (name, icon)
         images[app] = nil
     }
+
+    static var knownApps: [String] { learned.keys.sorted() }
 
     static func name(of app: String) -> String {
         if let name = learned[app]?.name { return name }

@@ -107,16 +107,17 @@ During a call, click **Move call to this Mac** in the call window to use the Mac
 
 ## Use away from home
 
-Relay can reach the phone on another network through [Tailscale](https://tailscale.com), which connects your own devices to each other.
+Relay can reach the phone over the internet when it isn't on the same network. Nothing else has to be installed.
 
-1. On your home Wi-Fi, turn on **Use away from home** in Relay's settings.
-2. Install Tailscale on the Mac and the phone, sign in to both with the same account, and turn it on.
-3. The settings say **Ready** once Relay knows the phone's Tailscale address. Relay says **Connected, away** when it's in use.
+1. While the phone is connected at home, turn on **Use away from home** in Relay's settings.
+2. When the phone leaves, Relay says **Connected, away** after about a minute or two, and goes back to the home network by itself.
 
-- Relay prefers the home network and goes back to it by itself, but not during a call or while sending a file.
-- Everything stays encrypted by Relay itself, inside Tailscale's own encryption.
-- Android allows one VPN at a time, so Tailscale can't run next to another.
-- Relay asks before sending more than 20 MB from the Mac while the phone is on mobile data. A call moved to the Mac uses about 5 MB a minute.
+- Works for notifications and replies, login codes, texts, calls, the clipboard and Ring phone. Files and call sound need the same Wi-Fi.
+- Both connect to a small server (`server/`) that joins them. What passes through is the same encrypted connection as at home, so the server can't read it. It stores nothing, but it does see internet addresses, times and sizes.
+- To save battery, the phone only stays connected while the Mac isn't on its network. It pauses in Battery Saver, and below 20% unless it's charging.
+- The server runs on Cloudflare's free plan, which has a daily limit. When it's used up, this stops until the next day. The home network isn't affected.
+
+To run your own: in `server`, run `npm install`, `npx wrangler login` and `npm run deploy`. Then run `defaults write local.relay.Relay onlineServer wss://YOUR-ADDRESS/v1/link` and reopen Relay. `npm run dev` with `npm test` tries it on this Mac.
 
 ## Good to know
 

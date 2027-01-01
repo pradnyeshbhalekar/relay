@@ -101,10 +101,13 @@ Everything here passes with a simulated phone but hasn't been tried for real. Ti
 - [ ] Close the Mac's lid for a few minutes, then open it. Relay connects within a few seconds
 
 ## Away from home
-- [ ] With Tailscale on both, the settings say **Ready**
-- [ ] Turn off the phone's Wi-Fi: within about a minute Relay says **Connected, away**. Calls, texts and the clipboard work
+- [ ] Turn on **Use away from home** at home, then turn off the phone's Wi-Fi: within two minutes Relay says **Connected, away**
+- [ ] Notifications, a reply, a login code, a text, the clipboard and Ring phone work. Files and call sound say they need the same Wi-Fi
 - [ ] Turn the Wi-Fi back on: Relay says **Connected** again
-- [ ] Note the phone's battery use over a full day away
+- [ ] Lose the signal for a few minutes: it comes back by itself
+- [ ] Battery Saver disconnects it, and turning that off brings it back
+- [ ] With the screen off for an hour, a notification still arrives. Note how late
+- [ ] Battery use over a full day away, compared with a day with it off
 
 ## Without debugging
 - [ ] Turn off Wireless debugging and USB debugging, then restart the phone. Calls, texts and notifications still work

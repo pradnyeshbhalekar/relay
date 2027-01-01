@@ -56,6 +56,7 @@ enum RelayError: String, Error {
     case fileUnreadable
     case fileNotSent
     case fileNotSaved
+    case homeOnly
     case commandFailed
 
     var message: String {
@@ -124,6 +125,8 @@ enum RelayError: String, Error {
             "The connection to the phone dropped, or it stopped answering."
         case .fileNotSaved:
             "The phone couldn't save it. Check that it has free space."
+        case .homeOnly:
+            "This only works while the phone is on the same Wi-Fi as this Mac."
         case .commandFailed:
             "The phone didn't accept that command. Check its screen and try again."
         }

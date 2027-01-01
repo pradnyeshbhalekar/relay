@@ -23,6 +23,7 @@ class SendActivity : Activity() {
             ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT))?.toString().orEmpty()
         when {
             relay == null -> tell(app, "Your Mac isn't connected")
+            files.isNotEmpty() && relay.isMacAway -> tell(app, Outbox.HOME_ONLY)
             files.isNotEmpty() -> {
                 tell(app, "Sending to your Mac…")
                 // Cloud apps may download a file before it opens, so this screen waits for that.

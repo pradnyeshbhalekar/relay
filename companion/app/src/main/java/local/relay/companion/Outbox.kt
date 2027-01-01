@@ -18,12 +18,18 @@ sealed interface Sending {
 
 /** What the home screen is sending. Kept outside the screen, which can close before the Mac answers. */
 object Outbox {
+    const val HOME_ONLY = "To send files, be on the same Wi-Fi as your Mac"
+
     var state by mutableStateOf<Sending>(Sending.Nothing)
         private set
 
     fun sendFiles(context: Context, files: List<Uri>) {
         if (files.isEmpty() || state is Sending.Busy) return
         val relay = connected() ?: return
+        if (relay.isMacAway) {
+            state = Sending.Finished(false, HOME_ONLY)
+            return
+        }
         state = Sending.Busy(if (files.size == 1) "Sending the file…" else "Sending ${files.size} files…")
         // Cloud apps may download a file before it opens.
         thread(name = "relay-open") {

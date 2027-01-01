@@ -99,18 +99,8 @@ private struct PhoneSettings: View {
         }
         if companion.state != .notPaired {
             Toggle("Use away from home", isOn: $companion.usesAway)
-                .help("Reaches the phone through Tailscale when it isn't on this network")
-            if companion.usesAway && !companion.isAway { awayHint }
-        }
-    }
-
-    @ViewBuilder private var awayHint: some View {
-        if !Tailscale.isOnMac {
-            Hint("Install Tailscale on this Mac, sign in and turn it on. [Get Tailscale](https://tailscale.com/download)")
-        } else if let info = companion.info {
-            Hint(info.hasTailscale
-                ? "Ready. Relay switches to Tailscale when you leave."
-                : "Now install Tailscale on the phone, sign in with the same account and turn it on.")
+                .help("Reaches the phone over the internet when it isn't on this network")
+            Hint("Works over the internet for notifications, codes, texts and calls. Files and call sound need the same Wi-Fi. Turn it on at home first. It pauses when the phone's battery is low.")
         }
     }
 }

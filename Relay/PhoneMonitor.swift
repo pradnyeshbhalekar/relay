@@ -34,6 +34,7 @@ final class PhoneMonitor {
         self.companion = companion
         self.sound = sound ?? MacSound(companion: companion)
         companion.onCalls = { [weak self] in self?.refresh() }
+        companion.hasContacts = { [weak self] in self?.contacts.isEmpty == false }
         companion.onContacts = { [weak self] in
             self?.contacts = $0 ?? []
             self?.contactsError = $0 == nil ? .contactsNotAllowed : nil

@@ -23,6 +23,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.service.notification.NotificationListenerService
@@ -55,14 +56,22 @@ class RelayListener : NotificationListenerService() {
             battery = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) * 100 / scale
             isCharging = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
             server?.statusChanged()
+            server?.updateOnline()
         }
     }
 
-    /** Tells the Mac when the phone's addresses change, such as when Tailscale starts. */
+    private val saverReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) { server?.updateOnline() }
+    }
+
+    /** False in Battery Saver, or when the battery is low. */
+    val hasPowerForOnline get() = isCharging ||
+        (battery !in 0..<20 && !getSystemService(PowerManager::class.java).isPowerSaveMode)
+
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) { server?.statusChanged() }
-        override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) { server?.statusChanged() }
-        override fun onLost(network: Network) { server?.statusChanged() }
+        override fun onAvailable(network: Network) { server?.networkChanged() }
+        override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) { server?.networkLost() }
+        override fun onLost(network: Network) { server?.networkLost() }
     }
 
     private val contactsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -95,6 +104,7 @@ class RelayListener : NotificationListenerService() {
     }
 
     val isMacConnected get() = server?.isMacConnected == true
+    val isMacAway get() = server?.isMacAway == true
     /** Null while no Mac is connected, or if it has an older version of Relay. */
     val mac get() = server?.mac
 
@@ -115,7 +125,7 @@ class RelayListener : NotificationListenerService() {
         isWatchingContacts = false
         if (isWatchingTexts) contentResolver.unregisterContentObserver(textsObserver)
         isWatchingTexts = false
-        if (isWatchingBattery) unregisterReceiver(batteryReceiver)
+        if (isWatchingBattery) { unregisterReceiver(batteryReceiver); unregisterReceiver(saverReceiver) }
         isWatchingBattery = false
         if (isWatchingNetwork) getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
         isWatchingNetwork = false
@@ -218,7 +228,6 @@ class RelayListener : NotificationListenerService() {
         .put("charging", isCharging)
         .put("shares", true)
         .put("home", Addresses.home() ?: JSONObject.NULL)
-        .put("away", Addresses.tailscale() ?: JSONObject.NULL)
         .put("metered", getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered)
         .put("ringing", Alerts.isRinging(this))
 
@@ -249,6 +258,7 @@ class RelayListener : NotificationListenerService() {
         if (!isWatchingBattery) {
             isWatchingBattery = true
             registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            registerReceiver(saverReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
         }
         if (!isWatchingNetwork) {
             isWatchingNetwork = true

@@ -28,6 +28,8 @@ android {
 }
 
 dependencies {
+    // The connection to the Mac over the internet.
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     // Scans the pairing code without needing camera permission.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     // The screens. Newer Compose versions need Android SDK 37.1.

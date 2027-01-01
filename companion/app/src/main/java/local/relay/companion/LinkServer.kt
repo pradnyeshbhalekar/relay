@@ -9,6 +9,7 @@ import android.os.PersistableBundle
 import android.util.Base64
 import org.json.JSONObject
 import java.io.InputStream
+import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.UUID
@@ -21,18 +22,22 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
- * Waits for the paired Mac on the local network. Messages are lines of JSON inside TLS.
+ * Waits for the paired Mac, on the local network or through [OnlineLink]. Messages are lines of JSON inside TLS.
  * Nothing is sent until the Mac has shown its token.
  */
 class LinkServer(private val listener: RelayListener) {
     private companion object { const val CHUNK = 262_144; const val USUAL_PORT = 47110 }
 
     private class Client(val socket: Socket) {
+        /** Through [OnlineLink], which is the only thing on this phone that connects here. */
+        val isAway = socket.inetAddress.isLoopbackAddress
         var chosen = emptySet<String>()
         var lastSnapshot = ""
         var lastCalls = ""
         var lastStatus = ""
         var lastContacts = ""
+        /** From an earlier connection, so they needn't be sent again over mobile data. */
+        var knowsContacts = false
         /** Texts are only sent while the Mac shows them or looks for login codes. */
         var wantsTexts = false
         val sentApps = mutableSetOf<String>()
@@ -57,7 +62,33 @@ class LinkServer(private val listener: RelayListener) {
     @Volatile private var client: Client? = null
     @Volatile private var stopped = false
 
+    private val online = OnlineLink({ serverSocket?.localPort }, ::onlineTarget)
+
+    /** Only while the Mac isn't on this network, and never at the cost of the last bit of battery. */
+    private fun onlineTarget(): OnlineLink.Target? {
+        if (stopped || client?.isAway == false || !listener.hasPowerForOnline) return null
+        return Pairing.onlineTarget(listener)
+    }
+
+    fun updateOnline() = online.update()
+
+    fun networkChanged() {
+        online.networkChanged()
+        networkLost()
+    }
+
+    /** A connection from a network that's gone would otherwise take a minute to time out. */
+    fun networkLost() {
+        client?.takeIf { !it.isAway && NetworkInterface.getByInetAddress(it.socket.localAddress) == null }?.let {
+            client = null
+            thread(name = "relay-lost") { runCatching { it.socket.close() } }
+            online.update()
+        }
+        statusChanged()
+    }
+
     val isMacConnected get() = client != null
+    val isMacAway get() = client?.isAway == true
     val mac get() = client?.mac
 
     @Volatile private var registration: NsdManager.RegistrationListener? = null
@@ -87,6 +118,7 @@ class LinkServer(private val listener: RelayListener) {
         val server = open()
         serverSocket = server
         if (stopped) return
+        online.update()
         // The Mac can also use the phone's last address, so this isn't worth stopping for.
         runCatching { announce(server.localPort) }
         while (!stopped) {
@@ -129,6 +161,7 @@ class LinkServer(private val listener: RelayListener) {
 
     fun stop() {
         stopped = true
+        online.stop()
         hide()
         val sockets = listOfNotNull(serverSocket, client?.socket)
         client = null
@@ -141,6 +174,7 @@ class LinkServer(private val listener: RelayListener) {
 
     /** Groups bursts of changes into one update. */
     fun notificationsChanged() {
+        online.checkSoon()
         if (client == null || !updatePending.compareAndSet(false, true)) return
         runCatching {
             sender.schedule({ updatePending.set(false); sendSnapshot() }, 200, TimeUnit.MILLISECONDS)
@@ -181,6 +215,10 @@ class LinkServer(private val listener: RelayListener) {
         files.forEach { runCatching { it.stream.close() } }
         done(0)
     }) { me ->
+        if (me.isAway) {
+            files.forEach { runCatching { it.stream.close() } }
+            return@inTurn done(0)
+        }
         done(files.count { file ->
             runCatching { file.stream.use { sendFile(me, file.name, it) } }.getOrDefault(false)
                 .also { if (it) Recent.add(listener, file.name, isFromMac = false) }
@@ -256,14 +294,20 @@ class LinkServer(private val listener: RelayListener) {
         val first = JSONObject(readLine(input) ?: return)
         if (first.optString("type") != "auth" || !Pairing.accepts(listener, first.optString("token"))) return
 
-        // The Mac checks in every 20 seconds.
-        socket.soTimeout = 60_000
+        // At home the Mac checks in every 10 seconds. OnlineLink closes its own.
+        socket.soTimeout = if (socket.inetAddress.isLoopbackAddress) 0 else 60_000
         // Call sound is many small messages that mustn't wait for each other.
         socket.tcpNoDelay = true
         val me = Client(socket)
+        first.optJSONObject("knows")?.let { knows ->
+            val apps = knows.optJSONArray("apps")
+            for (i in 0 until (apps?.length() ?: 0)) me.sentApps.add(apps!!.getString(i))
+            me.knowsContacts = knows.optBoolean("contacts")
+        }
         client?.let { old -> runCatching { old.socket.close() } }
         client = me
-        sender.execute { sendCalls(me); sendStatus(me); sendContacts(me) }
+        online.update()
+        sender.execute { sendCalls(me); sendStatus(me); if (!me.knowsContacts) sendContacts(me) }
         var incoming: IncomingFile? = null
         var sound: CallSound? = null
         var soundSession = ""
@@ -296,7 +340,7 @@ class LinkServer(private val listener: RelayListener) {
                         Recent.add(listener, file = null, isFromMac = true)
                         null
                     })
-                    "fileStart" -> confirm(me, message, saving {
+                    "fileStart" -> confirm(me, message, if (me.isAway) "homeOnly" else saving {
                         incoming?.discard()
                         incoming = null
                         incoming = IncomingFile(listener, message.getString("file"), message.getString("name"))
@@ -320,7 +364,7 @@ class LinkServer(private val listener: RelayListener) {
                         soundSession = session
                         sound?.stop()
                         sound = null
-                        confirm(me, message, try {
+                        confirm(me, message, if (me.isAway) "homeOnly" else try {
                             sound = CallSound.start(listener, onSound = {
                                 send(me, JSONObject().put("type", "sound")
                                     .put("data", Base64.encodeToString(it, Base64.NO_WRAP)))
@@ -366,18 +410,27 @@ class LinkServer(private val listener: RelayListener) {
                         // Otherwise the network's answer is passed on when it comes.
                         if (error != null) confirm(me, message, error)
                     }
-                    "mac" -> me.mac = MacInfo.from(message)
+                    "mac" -> {
+                        me.mac = MacInfo.from(message)
+                        // An older Mac doesn't say.
+                        if (message.has("online") && Pairing.setOnline(listener, message.getString("online"))) online.update()
+                    }
                     "contacts" -> sender.execute { me.lastContacts = ""; sendContacts(me) }
                     "ping" -> send(me, JSONObject().put("type", "pong"))
                 }
             }
         } finally {
-            if (client === me) client = null
+            if (client === me) { client = null; if (!stopped) macLeft() }
             incoming?.discard()
             sound?.stop()
             me.isClosed = true
             me.questions.values.forEach { it.complete(false) }
         }
+    }
+
+    /** Waits a little, because a Mac on the same network is usually back at once. */
+    private fun macLeft() {
+        runCatching { sender.schedule({ online.update() }, 20, TimeUnit.SECONDS) }
     }
 
     private fun sendSnapshot() {

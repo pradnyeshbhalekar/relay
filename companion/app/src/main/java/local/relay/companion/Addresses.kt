@@ -8,12 +8,6 @@ object Addresses {
     /** On the Wi-Fi, a cable or the phone's own hotspot. */
     fun home(): String? = find { name, address -> !isMobile(name) && !isVpn(name) && address.isSiteLocalAddress }
 
-    /** On Tailscale. Mobile networks use the same range, so it also has to be a VPN. */
-    fun tailscale(): String? = find { name, address ->
-        val bytes = address.address
-        isVpn(name) && bytes[0].toInt() == 100 && bytes[1].toInt() and 0xC0 == 64
-    }
-
     private fun isMobile(name: String) = listOf("rmnet", "ccmni", "v4-").any(name::startsWith)
     private fun isVpn(name: String) = name.startsWith("tun")
 
