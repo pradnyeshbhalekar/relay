@@ -21,7 +21,10 @@ final class MacControls {
     init(companion: Companion) {
         self.companion = companion
         companion.onMacWatch = { [weak self] in self?.watch($0) }
-        companion.onMacControl = { [weak self] in self?.run($0) ?? .commandFailed }
+        companion.onMacControl = { [weak self] in
+            guard let self else { return .commandFailed }
+            return run($0)
+        }
     }
 
     /// Only while the phone shows the controls, so it costs nothing the rest of the time.
