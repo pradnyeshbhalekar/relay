@@ -32,6 +32,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     // Scans the pairing code without needing camera permission.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // Scans pages into a PDF, also without camera permission.
+    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
     // The screens. Newer Compose versions need Android SDK 37.1.
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
     implementation("androidx.compose.material3:material3")

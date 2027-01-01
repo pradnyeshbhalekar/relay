@@ -26,17 +26,22 @@ struct MenuView: View {
             } else if companion.state == .connected {
                 QuickActions(monitor: monitor, companion: companion)
             }
+            VStack(spacing: 8) {
+                PhoneMusicRow(companion: companion)
+                FileRows(companion: companion)
+            }
             if let error = monitor.actionError { ErrorText(error.message) }
             Divider()
             HStack {
                 Button("Open Relay", action: showWindow)
                 Spacer()
-                Button("Quit") { NSApplication.shared.terminate(nil) }
+                Button("Quit") { MenuBarStay.quit() }
                     .accessibilityLabel("Quit Relay")
             }
         }
         .padding(14)
         .frame(width: 320)
+        .modifier(FileDrop(companion: companion))
     }
 
     private var status: some View {

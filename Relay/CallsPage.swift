@@ -8,6 +8,7 @@ struct CallsPage: View {
     let text: (_ number: String) -> Void
     @FocusState private var isTyping: Bool
     @State private var lastDialed = Date.distantPast
+    @AppStorage("showsPastCalls") private var showsPastCalls = false
 
     private var typed: String { number.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// A name on its own can't be called, but a number with a mistake gets an explanation.
@@ -24,7 +25,19 @@ struct CallsPage: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            contacts.frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 0) {
+                Picker("Show", selection: $showsPastCalls) {
+                    Text("Contacts").tag(false)
+                    Text("Recent").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 16).padding(.vertical, 10)
+                if showsPastCalls {
+                    PastCallsList(monitor: monitor, companion: companion, number: $number)
+                } else {
+                    contacts
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             // Scrolls only if messages make it taller than the window.
             ScrollView { phone.padding(.horizontal, 20).padding(.vertical, 16) }
@@ -56,6 +69,7 @@ struct CallsPage: View {
             // The call window has its own keypad, which plays tones.
             if !monitor.hasCall { keypad }
             actions
+            if !monitor.hasCall { talkHere }
         }
     }
 
@@ -127,6 +141,14 @@ struct CallsPage: View {
                 .disabled(!canDial)
         }
         .buttonStyle(FadingButtonStyle())
+    }
+
+    private var talkHere: some View {
+        Toggle("Talk on this Mac", isOn: Binding(get: { monitor.talksOnMac }, set: { monitor.setTalksOnMac($0) }))
+            .toggleStyle(.switch).controlSize(.small).tint(.brand)
+            .disabled(monitor.isConnected && !monitor.canTalkOnMac)
+            .help(companion.isAway ? "Call sound needs the same Wi-Fi as your phone"
+                : "Calls you dial or accept on this Mac use its microphone and speakers")
     }
 
     private func action(_ title: String, _ symbol: String, _ fill: Color, _ color: Color) -> some View {

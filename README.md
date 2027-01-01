@@ -12,7 +12,7 @@ Call audio stays on the phone unless you move it to the Mac, which is experiment
 ## Run it
 
 1. Open `Relay.xcodeproj` in Xcode and press **Cmd+R**.
-2. Relay opens a window. Closing it leaves Relay running in the menu bar, so calls still ring on the Mac. Quit it from the menu, or with **Cmd+Q**.
+2. Relay opens a window. Closing it leaves Relay running in the menu bar, so calls still ring on the Mac. **Cmd+Q** does the same, unless you turn off **Keep in the menu bar when I quit** in the settings. To quit completely, click **Quit** in the menu bar menu.
 
 Or build it in Terminal from this folder:
 
@@ -20,6 +20,8 @@ Or build it in Terminal from this folder:
     open build/Build/Products/Release/Relay.app
 
 To keep it, quit Relay, then drag `Relay.app` from `build/Build/Products/Release` to Applications.
+
+If you build Relay often, `scripts/install-mac.sh` does that, and keeps a backup in `build/backup`. macOS asks for permissions such as the microphone again after each build, unless Relay is always signed with the same certificate. The script uses one called **Relay Local Signing** if your keychain has it. To make one, open Keychain Access, choose **Certificate Assistant > Create a Certificate**, and pick **Code Signing** as the type.
 Then turn on **Open at login** in Relay's settings (**Cmd+,**), so it can ring after a restart.
 
 ## Set up the companion app
@@ -39,6 +41,7 @@ Everything goes through the app in the `companion` folder. Build it with JDK 17,
 To reply, hover over a notification, click **Reply**, type and press **Send**.
 
 - The phone and Mac must be on the same Wi-Fi, unless you set up **Use away from home**. The link is encrypted, and only the paired Mac can use it.
+- While an app is also open on the Mac, such as WhatsApp, Relay leaves its notifications to that app. To get both, turn off **Skip apps that are open on this Mac** in the settings.
 - You can only reply while the notification is still on the phone, and only if its app offers Reply.
 - Relay knows when the phone has handed a reply to the app, not whether it was delivered.
 - Each code works once, and only while its window is open. The secret in it never crosses the network.
@@ -77,7 +80,7 @@ These need the companion app.
 ## The phone app
 
 - **Home** shows whether the Mac is connected, with its name and battery.
-- **Photos**, **Files** and **Clipboard** send to the Mac. Photos opens Android's own picker, so Relay only sees what you choose. The picker gives files a number instead of their real name. Choose them with **Files** to keep it.
+- **Send photos**, **Send files** and **Copy to Mac** send to the Mac. Photos opens Android's own picker, so Relay only sees what you choose. The picker gives files a number instead of their real name. Choose them with **Send files** to keep it.
 - **Ring Mac** plays an alarm on the Mac for up to a minute, at the Mac's own volume, so you won't hear it if the Mac is muted. Stop it on either device. A call or a lost connection also stops it, and it can't start during a call.
 - **Recent** lists the last five files and copied texts that arrived, in either direction. It keeps file names and times on the phone, but never what a text said. **Clear** empties it, and so does unpairing.
 - **Ring Mac** and the Mac's name and battery need the newest Relay on the Mac too.
@@ -89,15 +92,58 @@ These need the companion app too. Nothing is shared until you ask for it, unless
 - **Copy to phone** puts the text you copied on the Mac on the phone's clipboard. Passwords marked as private by a password manager are hidden in Android's preview.
 - **Copy to phone automatically** sends any text you copy while the phone is connected. It's off until you turn it on. If macOS asks, always allow Relay to paste from other apps. It skips copied files and images, and anything a password manager marks as private. Passwords copied from other places, such as a web page or a note, are sent.
 - To copy text to the Mac, select it on the phone and choose **Copy to Mac**, which may be under the three dots. Sharing text and choosing **Send to Mac** does the same.
-- **Send file…** saves files in Downloads on the phone. Tap the notification to open one.
+- To copy text to the Mac from any app, copy it, open Quick Settings and tap **Send to Mac**. Add that button once in the phone app's settings. It only reads the clipboard when you tap it.
+- **Send files** saves files in Downloads on the phone. You can also drop them on Relay's window or menu, and add more while some are on their way. Tap the notification to open one.
 - To send files or photos to the Mac, use the phone app, or share them on the phone and choose **Send to Mac**. They're saved in Downloads, and clicking the notification shows them in Finder.
 - The first time, macOS asks whether Relay may use your Downloads folder.
 - Files never replace one with the same name. If the connection drops, the unfinished file is deleted and has to be sent again.
 - Folders have to be zipped first.
 
+## The phone's files on the Mac
+
+**Files** in Relay's window shows what's on the phone, with shortcuts for the camera, screenshots and downloads. Double-click a file to open it, or click the arrow to save it. Both put a copy in Downloads. Press space to only look at it, and the arrow keys to go to the next one.
+
+- It's off until you turn on **Phone files** under **Settings > Permissions** in the phone app. Android calls this **All files access**. Relay only reads with it, and never changes or deletes anything.
+- It needs the same Wi-Fi. Hidden files and other apps' private folders aren't shown.
+- Only pictures, videos, music, PDFs and plain text open by themselves. Other files are shown in Finder, because they could run something.
+
+## New screenshots and photos
+
+Take a screenshot on the phone and it appears in the corner of the Mac's screen for a moment. Drag it into an app, copy it, or save it in Downloads. Otherwise it goes away by itself, and the Mac's copy is deleted.
+
+- It needs **Phone files** turned on in the phone app, and the same Wi-Fi.
+- Photos from the camera are off at first. Turn them on in Relay's settings on the Mac.
+
+## Copy on the phone, paste on the Mac
+
+Turn on **Copy from phone automatically** under **Clipboard** in Relay's settings on the Mac. It's off at first.
+
+- Android only lets adb's own account notice copies, so Relay starts a small helper on the phone, like the one for call sound. After each phone restart, connect a USB cable or turn on **Wireless debugging** once.
+- What the phone marks as sensitive, such as passwords from a password manager, is never sent. Apps have to mark it, so one that doesn't will have its text copied too.
+- The helper only watches while the Mac is connected.
+
+## Do Not Disturb
+
+**Do Not Disturb** in the menu and on **Home** silences the phone. Allow it once in the phone app, under **Settings > Permissions**. Alarms and the people you allow still come through. While it's on, Relay also doesn't show the notifications it holds back. If a schedule on the phone turned it on, it has to be turned off there.
+
+## Recent calls and the phone's music
+
+- **Calls > Recent** shows the phone's latest 100 calls. Click one to fill in its number. Turn on **Recent calls** under **Settings > Permissions** in the phone app first. The Mac keeps the list in memory only.
+- When something plays on the phone, the Mac shows it in the menu and on **Home**, with pause and skip.
+
+## Control the Mac from the phone
+
+**Mac controls** in the phone app plays, pauses and skips what's playing on the Mac, changes its volume, and locks it. This also works away from home.
+
+- It controls whatever the media keys would, such as Spotify, Music or a video in a browser.
+- The Mac only looks up what's playing while the phone shows the controls.
+- Playing, the title and locking use parts of macOS that Apple hasn't documented, so an update may break them.
+
 ## Talk on the Mac (experimental)
 
-During a call, click **Move call to this Mac** in the call window to use the Mac's microphone and speakers. Click **Move back to phone** to return.
+Turn on **Talk on this Mac** in the settings, under the dialer, or in the call window while it rings, to use the Mac's microphone and speakers. The call moves as soon as it's picked up, because Android doesn't hand over the sound before that. It applies to every call you dial or accept on the Mac until you turn it off, but not to calls you answer on the phone.
+
+During a call, **Move call to this Mac** and **Move back to phone** switch between them.
 
 - Android only allows this through adb. After each phone restart, connect a USB cable or turn on Wireless debugging the first time you use it. Relay does the rest. For Wireless debugging, this Mac must have been paired with it once: turn it on, tap **Pair device with pairing code**, and run `adb pair IP:PORT`.
 - It depends on the phone. It was made for a Pixel 10a with Android 17, and may stop working after an Android update.
@@ -150,6 +196,12 @@ To run your own: in `server`, run `npm install`, `npx wrangler login` and `npm r
 - `Relay/Phone.swift`: call states, number checks and error messages
 - `Relay/PhoneSetup.swift`: the steps that need adb
 - `Relay/MacSound.swift`: call audio on the Mac
+- `Relay/MacControls.swift`: what plays on this Mac, its volume, and locking it
+- `Relay/PhoneFiles.swift` and `Relay/FilesPage.swift`: the phone's files
+- `Relay/NewPictures.swift`: new screenshots and photos in the corner of the screen
+- `Relay/PastCalls.swift`: recent calls
+- `Relay/PhoneCopies.swift`: text copied on the phone
+- `Relay/PhoneMusic.swift`: what plays on the phone
 - `Relay/MacRinger.swift`: rings this Mac when the phone asks
 - `Relay/MacDetails.swift`: the Mac's name and battery, for the phone
 - `Relay/PhoneNotification.swift`: a notification from the phone

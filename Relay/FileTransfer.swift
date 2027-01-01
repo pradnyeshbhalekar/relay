@@ -5,7 +5,11 @@ final class IncomingFile {
     let id, name: String
     private let part: URL
     private let handle: FileHandle
-    private var size = 0
+    private(set) var size = 0
+    /// What the phone says it will be, if it knows.
+    var total: Int?
+    /// Set if this Mac asked for it.
+    var fetch: String?
 
     init(id: String, name: String) throws {
         self.id = id

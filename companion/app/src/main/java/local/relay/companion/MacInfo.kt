@@ -10,6 +10,8 @@ data class MacInfo(
     val isCharging: Boolean,
     val canRing: Boolean,
     val isRinging: Boolean,
+    /** Whether this phone can play, pause and lock it. */
+    val hasControls: Boolean = false,
 ) {
     companion object {
         fun from(message: JSONObject) = MacInfo(
@@ -18,6 +20,7 @@ data class MacInfo(
             isCharging = message.optBoolean("charging"),
             canRing = message.optBoolean("canRing"),
             isRinging = message.optBoolean("ringing"),
+            hasControls = message.optBoolean("controls"),
         )
     }
 }

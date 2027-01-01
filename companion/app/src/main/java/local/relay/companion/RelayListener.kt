@@ -2,8 +2,10 @@ package local.relay.companion
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AppOpsManager
 import android.app.KeyguardManager
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.RemoteInput
 import android.content.BroadcastReceiver
@@ -47,6 +49,7 @@ class RelayListener : NotificationListenerService() {
     private var isWatchingTexts = false
     private var isWatchingBattery = false
     private var isWatchingNetwork = false
+    private var isWatchingFiles = false
     @Volatile private var battery = -1
     @Volatile private var isCharging = false
 
@@ -62,6 +65,10 @@ class RelayListener : NotificationListenerService() {
 
     private val saverReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) { server?.updateOnline() }
+    }
+
+    private val quietReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) { server?.statusChanged() }
     }
 
     /** False in Battery Saver, or when the battery is low. */
@@ -82,6 +89,9 @@ class RelayListener : NotificationListenerService() {
         override fun onChange(selfChange: Boolean) { server?.textsChanged() }
     }
 
+    /** Phone files were turned on or off in Android's settings. */
+    private val filesListener = AppOpsManager.OnOpChangedListener { _, _ -> server?.accessChanged() }
+
     override fun onListenerConnected() {
         current = this
         startWatching()
@@ -97,6 +107,9 @@ class RelayListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) = changed(sbn)
     override fun onNotificationRemoved(sbn: StatusBarNotification) = changed(sbn)
+
+    /** Do Not Disturb was turned on or off, here or on the phone. */
+    override fun onInterruptionFilterChanged(filter: Int) { server?.statusChanged() }
 
     private fun changed(sbn: StatusBarNotification) {
         // Relay's own only matter for showing whether the phone is ringing.
@@ -125,10 +138,12 @@ class RelayListener : NotificationListenerService() {
         isWatchingContacts = false
         if (isWatchingTexts) contentResolver.unregisterContentObserver(textsObserver)
         isWatchingTexts = false
-        if (isWatchingBattery) { unregisterReceiver(batteryReceiver); unregisterReceiver(saverReceiver) }
+        if (isWatchingBattery) { unregisterReceiver(batteryReceiver); unregisterReceiver(saverReceiver); unregisterReceiver(quietReceiver) }
         isWatchingBattery = false
         if (isWatchingNetwork) getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
         isWatchingNetwork = false
+        if (isWatchingFiles) getSystemService(AppOpsManager::class.java).stopWatchingMode(filesListener)
+        isWatchingFiles = false
         if (current === this) current = null
     }
 
@@ -152,7 +167,7 @@ class RelayListener : NotificationListenerService() {
             val skipped = Notification.FLAG_ONGOING_EVENT or Notification.FLAG_GROUP_SUMMARY or
                 Notification.FLAG_FOREGROUND_SERVICE
             val alerts = rankings.getRanking(sbn.key, ranking) &&
-                ranking.importance >= android.app.NotificationManager.IMPORTANCE_DEFAULT &&
+                ranking.importance >= NotificationManager.IMPORTANCE_DEFAULT &&
                 ranking.matchesInterruptionFilter()
             items.put(JSONObject()
                 .put("app", sbn.packageName)
@@ -230,20 +245,29 @@ class RelayListener : NotificationListenerService() {
         .put("home", Addresses.home() ?: JSONObject.NULL)
         .put("metered", getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered)
         .put("ringing", Alerts.isRinging(this))
+        .put("files", PhoneFiles.isAllowed())
+        .put("dnd", Quiet.status(this))
 
     /** Returns false if the Mac isn't connected. */
     fun openOnMac(link: String) = server?.openOnMac(link) == true
 
     fun copyOnMac(text: String, done: (Boolean) -> Unit) = server?.copyOnMac(text, done) ?: done(false)
 
-    fun sendFiles(files: List<OutgoingFile>, done: (Int) -> Unit) = server?.sendFiles(files, done) ?: run {
-        files.forEach { it.stream.close() }
-        done(0)
-    }
+    /** Takes as long as the file does, so not on the main thread. */
+    fun sendFile(file: OutgoingFile, confirmed: (Long) -> Unit) =
+        server?.sendFile(file, confirmed) ?: OutgoingFile.Result.REFUSED
 
     fun ringMac(isOn: Boolean, done: (Boolean) -> Unit) = server?.ringMac(isOn, done) ?: done(false)
 
+    fun controlMac(action: String, value: Any?, done: (Boolean) -> Unit) =
+        server?.controlMac(action, value, done) ?: done(false)
+
+    fun macWatchChanged() { server?.macWatchChanged() }
+
     fun callMissed(number: String) { server?.callMissed(number) }
+
+    /** A permission may have been turned on or off in Android's settings. */
+    fun accessChanged() { server?.accessChanged() }
 
     /** Called after calls, contacts or texts were allowed on the setup screen. */
     fun permissionsChanged() {
@@ -251,6 +275,7 @@ class RelayListener : NotificationListenerService() {
         server?.callsChanged()
         server?.contactsChanged()
         server?.textsChanged()
+        server?.accessChanged()
     }
 
     @Synchronized
@@ -259,10 +284,18 @@ class RelayListener : NotificationListenerService() {
             isWatchingBattery = true
             registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             registerReceiver(saverReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+            registerReceiver(quietReceiver, IntentFilter(NotificationManager.ACTION_NOTIFICATION_POLICY_ACCESS_GRANTED_CHANGED))
         }
         if (!isWatchingNetwork) {
             isWatchingNetwork = true
             getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networkCallback)
+        }
+        if (!isWatchingFiles) {
+            // Android has no public name for this one.
+            isWatchingFiles = runCatching {
+                getSystemService(AppOpsManager::class.java)
+                    .startWatchingMode("android:manage_external_storage", packageName, filesListener)
+            }.isSuccess
         }
         if (!isWatchingContacts && isAllowed(Manifest.permission.READ_CONTACTS)) {
             contentResolver.registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, contactsObserver)

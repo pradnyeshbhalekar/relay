@@ -46,6 +46,10 @@ enum RelayError: String, Error {
     case holdNotChanged
     case soundHelperMissing
     case soundHelperFailed
+    case copyHelperMissing
+    case copyHelperFailed
+    case dndNotAllowed
+    case dndStillOn
     case soundRefused
     case microphoneNotAllowed
     case macSoundFailed
@@ -57,6 +61,9 @@ enum RelayError: String, Error {
     case fileNotSent
     case fileNotSaved
     case homeOnly
+    case filesNotAllowed
+    case folderUnreadable
+    case fileNotFetched
     case commandFailed
 
     var message: String {
@@ -101,8 +108,14 @@ enum RelayError: String, Error {
             "The phone couldn't switch the sound. Use the phone's call screen."
         case .holdNotChanged:
             "This call can't be put on hold right now."
-        case .soundHelperMissing:
+        case .soundHelperMissing, .copyHelperMissing:
             "Connect a USB cable or turn on Wireless debugging, then try again. This is needed once after each phone restart."
+        case .copyHelperFailed:
+            "Relay's copy helper didn't start on the phone. Try again, or restart the phone."
+        case .dndNotAllowed:
+            "On your phone, open Relay, then Settings > Permissions, and turn on Do Not Disturb."
+        case .dndStillOn:
+            "Do Not Disturb was turned on by your phone or one of its schedules, so it has to be turned off there."
         case .soundHelperFailed:
             "Relay's sound helper didn't start on the phone. Try again, or restart the phone."
         case .soundRefused:
@@ -127,6 +140,12 @@ enum RelayError: String, Error {
             "The phone couldn't save it. Check that it has free space."
         case .homeOnly:
             "This only works while the phone is on the same Wi-Fi as this Mac."
+        case .filesNotAllowed:
+            "On your phone, open Relay, then Settings > Permissions, and turn on Phone files."
+        case .folderUnreadable:
+            "The phone couldn't open it. It may have been moved or deleted."
+        case .fileNotFetched:
+            "The file didn't arrive. Try again."
         case .commandFailed:
             "The phone didn't accept that command. Check its screen and try again."
         }

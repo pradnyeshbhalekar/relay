@@ -26,12 +26,20 @@ final class PhoneMonitor {
     @ObservationIgnored var onMissedCall: (_ caller: String?) -> Void = { _ in }
     @ObservationIgnored private let companion: Companion
     let sound: MacSound
+    /// Whether calls you dial or accept on this Mac also use its microphone and speakers.
+    private(set) var talksOnMac: Bool
+    /// The current call moves to this Mac as soon as it's picked up.
+    private(set) var movesToMac = false
+    @ObservationIgnored private let defaults: UserDefaults
+    private static let savedKey = "talksOnMac"
     @ObservationIgnored private var clearResult: Task<Void, Never>?
     @ObservationIgnored private var clearSent: Task<Void, Never>?
     @ObservationIgnored private var activity: (any NSObjectProtocol)?
 
-    init(companion: Companion, sound: MacSound? = nil) {
+    init(companion: Companion, sound: MacSound? = nil, defaults: UserDefaults = .standard) {
         self.companion = companion
+        self.defaults = defaults
+        talksOnMac = defaults.bool(forKey: Self.savedKey)
         self.sound = sound ?? MacSound(companion: companion)
         companion.onCalls = { [weak self] in self?.refresh() }
         companion.hasContacts = { [weak self] in self?.contacts.isEmpty == false }
@@ -86,16 +94,38 @@ final class PhoneMonitor {
         // Stops macOS from slowing Relay down while the menu is closed.
         activity = ProcessInfo.processInfo.beginActivity(
             options: .userInitiatedAllowingIdleSystemSleep, reason: "Watching for calls")
+        if talksOnMac { sound.askForMicrophone() }
         refresh()
     }
 
     func dial(_ number: String) {
-        if !isBusy { dialedHere = true }
+        if !isBusy {
+            dialedHere = true
+            planMove()
+        }
         perform({ try await $0.dial(number) })
     }
 
     func answer() {
+        if !isBusy { planMove() }
         perform({ try await $0.answer() })
+    }
+
+    /// Chooses where to talk. It can still change until the call is picked up.
+    func setTalksOnMac(_ isOn: Bool) {
+        talksOnMac = isOn
+        defaults.set(isOn, forKey: Self.savedKey)
+        if callState == .calling { movesToMac = isOn }
+        if isOn { sound.askForMicrophone() }
+        if isOn && !isSecondCall && callState != .onCall && canTalkOnMac { sound.prepare() }
+    }
+
+    /// Call sound needs the same Wi-Fi.
+    var canTalkOnMac: Bool { isConnected && !companion.isAway }
+
+    private func planMove() {
+        movesToMac = talksOnMac && canTalkOnMac
+        if movesToMac && !isSecondCall { sound.prepare() }
     }
 
     /// Declines the ringing call, and leaves any other call alone.
@@ -111,6 +141,10 @@ final class PhoneMonitor {
 
     func setRinging(_ isOn: Bool) {
         perform({ try await $0.setRinging(isOn) })
+    }
+
+    func setDoNotDisturb(_ isOn: Bool) {
+        perform({ try await $0.setDoNotDisturb(isOn) })
     }
 
     func sendLink(_ text: String) {
@@ -180,6 +214,7 @@ final class PhoneMonitor {
             } catch {
                 actionError = error as? RelayError ?? .commandFailed
                 dialedHere = false
+                if callState != .calling { movesToMac = false }
             }
             isBusy = false
         }
@@ -212,8 +247,13 @@ final class PhoneMonitor {
                 if !Task.isCancelled { wasNotAnswered = false }
             }
         }
-        if callState == .ringing { actionError = nil }
+        if callState == .ringing {
+            actionError = nil
+            if talksOnMac && !isSecondCall && canTalkOnMac { sound.prepare() }
+        }
         if callState != .onCall { sound.callEnded() }
+        if callState == .onCall && movesToMac { sound.start(isNewCall: true) }
+        if callState != .calling { movesToMac = false }
         onCallChanged(previous, callState)
         if callState != .calling { dialedHere = false }
     }

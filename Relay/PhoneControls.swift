@@ -133,8 +133,9 @@ struct QuickActions: View {
     var body: some View {
         Grid(horizontalSpacing: 8, verticalSpacing: 8) {
             GridRow {
-                button(companion.fileProgress.map { "Sending \(Int($0 * 100))%" } ?? "Send files", "doc",
-                    "They go to Downloads on the phone", isOn: canShare && companion.fileProgress == nil) {
+                button("Send files", "doc",
+                    companion.fileHint ?? "They go to Downloads on the phone. You can also drop them here",
+                    isOn: companion.canSendFiles) {
                     Sending.chooseFiles(for: companion)
                 }
                 button(monitor.justSent == .clipboard ? "Copied" : "Copy to phone", "doc.on.clipboard",
@@ -151,6 +152,15 @@ struct QuickActions: View {
                 button(isRinging ? "Stop ringing" : "Ring phone", isRinging ? "bell.slash" : "bell",
                     "Plays the phone's alarm sound, even on silent", isOn: monitor.info != nil) {
                     monitor.setRinging(!isRinging)
+                }
+            }
+            if let quiet = monitor.info?.doNotDisturb {
+                GridRow {
+                    button(quiet == .on ? "Turn off Do Not Disturb" : "Do Not Disturb", quiet == .on ? "moon.fill" : "moon",
+                        "Silences the phone. Alarms and the people you allow still come through", isOn: true) {
+                        monitor.setDoNotDisturb(quiet != .on)
+                    }
+                    .gridCellColumns(2)
                 }
             }
         }

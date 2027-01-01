@@ -6,9 +6,6 @@ struct HomePage: View {
     let codes: LoginCodes
     let showCall: () -> Void
     let showPairing: () -> Void
-    @State private var isDropping = false
-
-    private var canSendFiles: Bool { monitor.info?.canShare == true && companion.fileProgress == nil }
 
     var body: some View {
         VStack(spacing: 28) {
@@ -22,26 +19,15 @@ struct HomePage: View {
             } else if companion.state == .connected {
                 QuickActions(monitor: monitor, companion: companion)
             }
+            VStack(spacing: 8) {
+                PhoneMusicRow(companion: companion)
+                FileRows(companion: companion)
+            }
             if let error = monitor.actionError, monitor.hasCall || !error.isAboutCalls { ErrorText(error.message) }
         }
         .frame(width: 320)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .dropDestination(for: URL.self) { files, _ in
-            let files = files.filter(\.isFileURL)
-            guard canSendFiles, !files.isEmpty else { return false }
-            // Later, because it may ask about mobile data, and Finder waits for an answer to the drop.
-            Task { Sending.files(files, to: companion) }
-            return true
-        } isTargeted: { isDropping = $0 && canSendFiles }
-        .overlay {
-            if isDropping {
-                Label("Drop to send to your phone", systemImage: "arrow.down.doc").font(.title2)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(.regularMaterial)
-                    .allowsHitTesting(false)
-            }
-        }
+        .modifier(FileDrop(companion: companion))
     }
 
     private var status: some View {

@@ -23,6 +23,7 @@ final class MacSound {
     @ObservationIgnored private let startHelper: (_ secret: String) async throws -> Void
     /// Tells the current attempt apart from an earlier one that is still finishing.
     @ObservationIgnored private var session = ""
+    @ObservationIgnored private var preparing: Task<Void, Never>?
 
     init(
         companion: Companion, device: any CallAudioDevice = MacAudio(),
@@ -41,7 +42,29 @@ final class MacSound {
         }
     }
 
-    func start() {
+    /// Asks ahead of time, so that macOS doesn't ask while a call is ringing. It only asks once.
+    func askForMicrophone() {
+        Task { _ = await allowMicrophone() }
+    }
+
+    /// Gets everything ready before a call is picked up, so that moving it then is quick. Android only hands
+    /// over the sound after that, and refuses until then, which also shows that the helper is running.
+    func prepare() {
+        guard state == .off, preparing == nil else { return }
+        preparing = Task { [self] in
+            defer { preparing = nil }
+            guard await allowMicrophone() else { return }
+            let trial = UUID().uuidString
+            // Any problem comes up again, and is shown, when the call is moved.
+            do {
+                try await connect(trial)
+                companion.stopSound(trial)
+            } catch {}
+        }
+    }
+
+    /// `isNewCall` is for a call that was picked up just now, which Android can take a moment to notice.
+    func start(isNewCall: Bool = false) {
         guard state == .off else { return }
         state = .starting
         error = nil
@@ -49,8 +72,16 @@ final class MacSound {
         self.session = session
         Task { [self] in
             do {
+                await preparing?.value
                 guard await allowMicrophone() else { throw RelayError.microphoneNotAllowed }
-                try await connect(session)
+                var tries = isNewCall ? 6 : 1
+                while true {
+                    guard self.session == session else { return }
+                    tries -= 1
+                    do { try await connect(session); break } catch RelayError.soundRefused where tries > 0 {
+                        try await Task.sleep(for: .milliseconds(300))
+                    }
+                }
                 // The call may have ended while this was starting.
                 guard self.session == session else { return companion.stopSound(session) }
                 try device.start { [weak self] piece in

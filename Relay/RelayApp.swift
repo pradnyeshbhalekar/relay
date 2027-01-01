@@ -8,13 +8,17 @@ struct RelayApp: App {
     var body: some Scene {
         Window("Relay", id: "main") {
             MainWindow(monitor: delegate.monitor, notifications: delegate.notifications, texts: delegate.texts,
-                clipboard: delegate.clipboard, codes: delegate.codes,
+                clipboard: delegate.clipboard, codes: delegate.codes, files: delegate.files,
+                pictures: delegate.pictures, copies: delegate.copies,
                 showCall: { delegate.callWindow.show() },
                 showPairing: { delegate.pairingWindow.show() })
+                .onAppear { MenuBarStay.windowOpened() }
+                .onDisappear { MenuBarStay.windowClosed() }
         }
         .defaultSize(width: 900, height: 620)
         .commands {
             CommandGroup(replacing: .appSettings) { PageButton(page: .settings, title: "Settings…", key: ",") }
+            CommandGroup(replacing: .appTermination) { QuitButtons() }
             // There are no help pages.
             CommandGroup(replacing: .help) {}
             SidebarCommands()
@@ -76,6 +80,18 @@ private struct PageButton: View {
     }
 }
 
+/// Says what Cmd+Q really does.
+private struct QuitButtons: View {
+    @AppStorage(MenuBarStay.savedKey) private var stays = true
+
+    var body: some View {
+        Button(stays ? "Close to Menu Bar" : "Quit Relay") { NSApp.terminate(nil) }.keyboardShortcut("q")
+        if stays {
+            Button("Quit Relay Completely") { MenuBarStay.quit() }.keyboardShortcut("q", modifiers: [.command, .option])
+        }
+    }
+}
+
 private struct PhoneMenu: View {
     let monitor: PhoneMonitor
     let companion: Companion
@@ -87,7 +103,7 @@ private struct PhoneMenu: View {
         let info = companion.info
         Button("Send Files…") { Sending.chooseFiles(for: companion) }
             .keyboardShortcut("f", modifiers: [.command, .shift])
-            .disabled(info?.canShare != true || companion.fileProgress != nil)
+            .disabled(!companion.canSendFiles)
         Button("Copy to Phone") { Sending.clipboard(with: monitor) }
             .keyboardShortcut("c", modifiers: [.command, .shift])
             .disabled(info?.canShare != true)
@@ -155,6 +171,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var batteryWarning = BatteryWarning()
     private(set) lazy var callWindow = CallWindow(monitor: monitor)
     private(set) lazy var ringer = MacRinger(companion: companion, monitor: monitor)
+    private(set) lazy var files = PhoneFiles(companion: companion)
+    private(set) lazy var pictures = NewPictures(companion: companion)
+    private(set) lazy var copies = PhoneCopies(companion: companion, clipboard: clipboard)
+    private(set) lazy var controls = MacControls(companion: companion)
     private let ringWindow = RingWindow()
     private var hasIcon = false
 
@@ -173,6 +193,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         ringer.onChange = { [ringer, ringWindow] in ringWindow.ringingChanged($0) { ringer.stop() } }
         companion.macDetails = MacDetails.current
+        _ = controls
+        _ = pictures
+        _ = copies
         companion.onLink = { NSWorkspace.shared.open($0) }
         companion.onClipboard = { [clipboard] in clipboard.take($0) }
         companion.onFile = { NotificationMonitor.showFile($0) }
@@ -186,10 +209,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             NotificationMonitor.showCode($0, from: PhoneNumber.contactName(for: $0.source, in: monitor.contacts) ?? $0.source)
         }
         notifications.onNew = { [codes, notifications] item in
+            // It still counts as seen, so it doesn't show up later when that app is closed.
+            let isOnMac = MacApps.isOn && MacApps.isOpen(item.app)
             guard item.isHidden else {
-                if codes.takeNotification(item) { NotificationMonitor.showOnMac(item) }
+                // Codes are still kept for the menu.
+                if codes.takeNotification(item), !isOnMac { NotificationMonitor.showOnMac(item) }
                 return
             }
+            if isOnMac { return }
             Task {
                 // It may also have been cleared on the phone while waiting.
                 if await !codes.cameAsText(item), notifications.current.contains(where: { $0.key == item.key }) {
@@ -213,6 +240,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     /// Closing the window leaves Relay in the menu bar, so calls still ring here.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MenuBarStay.shouldQuit() ? .terminateNow : .terminateCancel
+    }
 
     /// The phone accepts one connection, so two copies of Relay would keep cutting each other off.
     private func closeOtherCopies() {

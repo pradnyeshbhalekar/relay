@@ -10,9 +10,17 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Only for the list of calls on the Mac, in CallHistory. Off until it's turned on in Settings. -->
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Only for this phone's files and new pictures on the Mac, in PhoneFiles and NewPictures. Off until it's turned on in Settings. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <!-- Lets the Mac turn Do Not Disturb on and off, in Quiet. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- Android has no switch for this one. Relay on the Mac turns it on once, over a USB cable. -->
     <uses-permission
         android:name="android.permission.MANAGE_ONGOING_CALLS"
@@ -72,9 +80,10 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
             android:excludeFromRecents="true"
             android:exported="true"
-            android:label="Send to Mac"
+            android:enableOnBackInvokedCallback="true"
+            android:label="@string/send_to_mac"
             android:taskAffinity=""
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            android:theme="@style/Relay.Over">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
@@ -87,6 +96,27 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".CopyActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Relay.Over" />
+
+        <!-- Only Android itself can connect to this. -->
+        <service
+            android:name=".SendTile"
+            android:exported="true"
+            android:icon="@drawable/ic_clipboard"
+            android:label="@string/send_to_mac"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- Relay shows no emoji itself, so it doesn't need newer ones to be downloaded. -->
         <provider

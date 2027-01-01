@@ -172,12 +172,14 @@ struct CallView: View {
             if ending.message == nil {
                 if isRinging {
                     ringingButtons
+                    talkHere(isOn: monitor.talksOnMac)
                 } else {
                     if let other = monitor.otherCall { otherCall(other) }
                     if monitor.callState == .onCall && monitor.audio != nil {
                         controls
                         if !showsKeypad { macSoundButton }
                     }
+                    if monitor.callState == .calling { talkHere(isOn: monitor.movesToMac) }
                     if showsKeypad && monitor.callState == .onCall { keypad }
                     roundButton("Hang up", "phone.down.fill", fill: .red, size: 60) { monitor.hangUp() }
                         .disabled(monitor.isBusy)
@@ -291,6 +293,22 @@ struct CallView: View {
                 .disabled(!audio.hasSpeaker)
                 .help("Changes the sound on the phone")
         }
+    }
+
+    /// Before the call is picked up. After that, macSoundButton moves it.
+    private func talkHere(isOn: Bool) -> some View {
+        Button { monitor.setTalksOnMac(!isOn) } label: {
+            Label("Talk on this Mac", systemImage: isOn ? "checkmark" : "laptopcomputer")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(isOn ? .black : .white)
+                .frame(maxWidth: .infinity, minHeight: 38)
+                .background(isOn ? .white : .white.opacity(0.15), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(FadingButtonStyle())
+        .disabled(!monitor.canTalkOnMac)
+        .help("Uses this Mac's microphone and speakers as soon as the call is picked up")
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
     private var macSoundButton: some View {

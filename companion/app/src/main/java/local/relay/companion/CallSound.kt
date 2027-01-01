@@ -2,10 +2,7 @@ package local.relay.companion
 
 import android.content.Context
 import java.io.DataInputStream
-import java.net.InetAddress
-import java.net.InetSocketAddress
 import java.net.Socket
-import java.security.MessageDigest
 import kotlin.concurrent.thread
 
 /** Passes a call's sound between the Mac and [AudioHelper], which must have been started through adb. */
@@ -15,7 +12,7 @@ class CallSound private constructor(private val socket: Socket) {
 
         /** The Mac chooses a new secret each time it starts the helper. */
         fun saveSecret(context: Context, secret: String): String? {
-            if (!Regex("[0-9a-f]{64}").matches(secret)) return "commandFailed"
+            if (!HelperLink.isSecret(secret)) return "commandFailed"
             prefs(context).edit().putString("secret", secret).apply()
             return null
         }
@@ -23,19 +20,11 @@ class CallSound private constructor(private val socket: Socket) {
         /** Throws [NoHelper] if it isn't running, or another exception if Android refused the sound. */
         fun start(context: Context, onSound: (ByteArray) -> Unit, onEnd: () -> Unit): CallSound {
             val secret = prefs(context).getString("secret", null) ?: throw NoHelper()
-            val socket = Socket()
+            val socket = HelperLink.connect(SoundLink.PORT) ?: throw NoHelper()
             try {
-                val input = DataInputStream(socket.getInputStreamAfterConnecting())
+                val input = DataInputStream(socket.getInputStream())
                 val output = socket.getOutputStream()
-                val theirs = ByteArray(SoundLink.NONCE).also(input::readFully)
-                val mine = SoundLink.nonce()
-                output.write(mine + SoundLink.proof(SoundLink.APP, theirs, secret))
-                // Another app could be using this port, so the helper has to prove itself too.
-                val isHelper = runCatching {
-                    val proof = ByteArray(32).also(input::readFully)
-                    MessageDigest.isEqual(proof, SoundLink.proof("helper", mine, secret))
-                }.getOrDefault(false)
-                if (!isHelper) throw NoHelper()
+                if (!HelperLink.isHelper(input, output, SoundLink.APP, secret)) throw NoHelper()
                 check(input.read() == SoundLink.READY) { "Android refused the sound" }
                 socket.soTimeout = 0
                 thread(name = "relay-sound") {
@@ -50,17 +39,6 @@ class CallSound private constructor(private val socket: Socket) {
                 runCatching { socket.close() }
                 throw error
             }
-        }
-
-        private fun Socket.getInputStreamAfterConnecting(): java.io.InputStream {
-            try {
-                connect(InetSocketAddress(InetAddress.getByName("127.0.0.1"), SoundLink.PORT), 1_000)
-            } catch (_: java.io.IOException) {
-                throw NoHelper()
-            }
-            tcpNoDelay = true
-            soTimeout = 5_000
-            return getInputStream()
         }
     }
 

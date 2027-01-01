@@ -2,65 +2,71 @@ package local.relay.companion
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 
-/** The blue of the icon, for filled areas with white on them. Text uses the theme's primary colour instead. */
+/** Relay's blue, and the only accent. For filled areas with white on them; text uses the theme's primary colour instead. */
 val Brand = Color(0xFF2F6BFF)
 
+/** The dot next to the status, in the same colours as on the Mac. */
+val Connected = Color(0xFF34C759)
+val Searching = Color(0xFFFF9500)
+
+/** Everything except the accent is grey, like the Mac app. */
 private val light = lightColorScheme(
     primary = Color(0xFF1F55DB),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFDFE8FF),
-    onPrimaryContainer = Color(0xFF12337F),
-    secondaryContainer = Color(0xFFDFE8FF),
-    tertiaryContainer = Color(0xFFFFE8C2),
-    onTertiaryContainer = Color(0xFF4A3000),
-    background = Color(0xFFF6F7FB),
-    onBackground = Color(0xFF14161D),
-    surface = Color(0xFFF6F7FB),
-    onSurface = Color(0xFF14161D),
-    onSurfaceVariant = Color(0xFF525869),
-    surfaceContainer = Color.White,
-    surfaceContainerHigh = Color.White,
-    surfaceContainerHighest = Color(0xFFE4E7F0),
-    outlineVariant = Color(0xFFDDE1EC),
+    primaryContainer = Brand,
+    onPrimaryContainer = Color.White,
+    secondaryContainer = Color(0xFFECECED),
+    onSecondaryContainer = Color(0xFF1D1D1F),
+    background = Color.White,
+    onBackground = Color(0xFF1D1D1F),
+    surface = Color.White,
+    onSurface = Color(0xFF1D1D1F),
+    onSurfaceVariant = Color(0xFF626266),
+    surfaceContainer = Color(0xFFF5F5F6),
+    surfaceContainerHigh = Color(0xFFF5F5F6),
+    surfaceContainerHighest = Color(0xFFECECED),
+    outlineVariant = Color(0xFFE2E2E4),
 )
 
 private val dark = darkColorScheme(
-    primary = Color(0xFFAAC3FF),
+    primary = Color(0xFF9DB9FF),
     onPrimary = Color(0xFF0B2868),
-    primaryContainer = Color(0xFF22366B),
-    onPrimaryContainer = Color(0xFFDFE8FF),
-    secondaryContainer = Color(0xFF22366B),
-    tertiaryContainer = Color(0xFF4B3817),
-    onTertiaryContainer = Color(0xFFFFE2B0),
-    background = Color(0xFF101218),
-    onBackground = Color(0xFFE6E8F0),
-    surface = Color(0xFF101218),
-    onSurface = Color(0xFFE6E8F0),
-    onSurfaceVariant = Color(0xFFB4B9C8),
-    surfaceContainer = Color(0xFF1B1E27),
-    surfaceContainerHigh = Color(0xFF252935),
-    surfaceContainerHighest = Color(0xFF323746),
-    outlineVariant = Color(0xFF323746),
+    primaryContainer = Brand,
+    onPrimaryContainer = Color.White,
+    secondaryContainer = Color(0xFF303032),
+    onSecondaryContainer = Color(0xFFE8E8EA),
+    background = Color(0xFF1C1C1D),
+    onBackground = Color(0xFFE8E8EA),
+    surface = Color(0xFF1C1C1D),
+    onSurface = Color(0xFFE8E8EA),
+    onSurfaceVariant = Color(0xFFA8A8AD),
+    surfaceContainer = Color(0xFF262627),
+    surfaceContainerHigh = Color(0xFF2C2C2E),
+    surfaceContainerHighest = Color(0xFF303032),
+    outlineVariant = Color(0xFF38383A),
 )
 
-/** The background and the text of a tile on the home screen. */
-enum class TileColors(private val light: Pair<Color, Color>, private val dark: Pair<Color, Color>) {
-    PHOTOS(Color(0xFFDCE7FF) to Color(0xFF123A9C), Color(0xFF1C2D5E) to Color(0xFFCFDEFF)),
-    FILES(Color(0xFFD6F3EA) to Color(0xFF0B5A44), Color(0xFF12403A) to Color(0xFFC0F0E1)),
-    CLIPBOARD(Color(0xFFEBE1FF) to Color(0xFF4C2A9C), Color(0xFF35265F) to Color(0xFFE2D5FF)),
-    RING(Color(0xFFFFE6D3) to Color(0xFF8A3C08), Color(0xFF53300F) to Color(0xFFFFDCC0)),
-    /** While the Mac rings, so that the way to stop it stands out. */
-    RINGING(Color(0xFF8A3C08) to Color.White, Color(0xFFFFDCC0) to Color(0xFF53300F));
-
-    @Composable
-    fun now() = if (isSystemInDarkTheme()) dark else light
+/** Titles are semibold, and everything else is regular. Material spaces out small text more than the Mac does. */
+private val type = Typography().run {
+    copy(
+        headlineMedium = headlineMedium.copy(fontWeight = FontWeight.SemiBold),
+        titleLarge = titleLarge.copy(fontWeight = FontWeight.SemiBold),
+        titleMedium = titleMedium.copy(letterSpacing = 0.sp),
+        titleSmall = titleSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
+        bodyLarge = bodyLarge.copy(letterSpacing = 0.sp),
+        bodyMedium = bodyMedium.copy(letterSpacing = 0.sp),
+        labelLarge = labelLarge.copy(letterSpacing = 0.sp),
+    )
 }
 
 @Composable
 fun Look(content: @Composable () -> Unit) =
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light, content = content)
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light, typography = type, content = content)

@@ -82,6 +82,8 @@ object Alerts {
                     .setUsage(AudioAttributes.USAGE_ALARM)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
                 enableVibration(true)
+                // Still heard in Do Not Disturb, even if alarms aren't. Android ignores this without access to it.
+                setBypassDnd(true)
             })
         val stop = PendingIntent.getBroadcast(
             context, 0, Intent(context, StopRingingReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)

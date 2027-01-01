@@ -1,77 +1,58 @@
 package local.relay.companion
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun SettingsScreen(phone: PhoneState, isPairing: Boolean, actions: Actions) {
-    val colors = MaterialTheme.colorScheme
+fun SettingsScreen(phone: PhoneState, actions: Actions) {
     var isUnpairing by rememberSaveable { mutableStateOf(false) }
-
-    @Composable
-    fun Permission(title: String, step: Step) {
-        val isOn = phone.isOn(step)
-        // Notification access can also be turned off in the settings it opens.
-        val canOpen = !isOn || step == Step.ACCESS
-        Item(title, if (isOn) "On" else "Off. Tap to turn on.", isOn, { actions.fix(step) }.takeIf { canOpen })
-    }
-
     Page {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { actions.showSettings(false) }, Modifier.offset(x = (-12).dp)) {
-                Icon(painterResource(R.drawable.ic_back), "Back", tint = colors.onBackground)
+        Column(Modifier.fillMaxWidth()) {
+            BackBar("Settings") { actions.show(Place.HOME) }
+            Group("Mac") {
+                // Notification access has its own page.
+                val dot = if (phone.isConnected) Connected else Searching
+                Item("Status", if (phone.hasAccess) phone.status else "Not connected", dot = dot)
+                Line()
+                Item(
+                    "Scan a new code", null, hint = if (phone.hasAccess) null else "Turn on notification access first.",
+                    opens = phone.hasAccess, onClick = { actions.show(Place.PAIRING) }.takeIf { phone.hasAccess })
+                Line()
+                Item("Unpair this Mac", null) { isUnpairing = true }
             }
-            Text(
-                "Settings", Modifier.semantics { heading() },
-                color = colors.onBackground, style = MaterialTheme.typography.headlineMedium)
+            Group("This phone") {
+                Item(
+                    "Permissions", phone.permissionsOff.let { if (it == 0) "All on" else "$it off" },
+                    isToDo = phone.permissionsOff > 0, opens = true) { actions.show(Place.PERMISSIONS) }
+                Line()
+                Item(
+                    "Quick Settings button", if (phone.hasTile) "Added" else "Add", isToDo = !phone.hasTile,
+                    hint = "Sends the text you copied, from any app.",
+                    onClick = actions.addTile.takeIf { !phone.hasTile })
+            }
+            Group("About") { About() }
         }
-        Spacer(Modifier.height(16.dp))
-        Permission("Notification access", Step.ACCESS)
-        Permission("Run in the background", Step.BACKGROUND)
-        Permission("Calls and contacts", Step.CALLS)
-        Permission("Texts", Step.TEXTS)
-        Permission("Links and Ring my phone", Step.ALERTS)
-        Item(
-            "Call controls",
-            if (phone.hasCallControl) "On"
-            else "Off. Connect a USB cable to your Mac once and click Allow calls there.",
-            phone.hasCallControl, onClick = null)
-        HorizontalDivider(Modifier.padding(vertical = 12.dp))
-        Item(
-            "Scan a new code",
-            when {
-                isPairing -> "Pairing…"
-                !phone.hasAccess -> "Turn on notification access first."
-                else -> null
-            },
-            onClick = { actions.fix(Step.SCAN) }.takeIf { phone.hasAccess && !isPairing })
-        Item("Unpair this Mac", null) { isUnpairing = true }
     }
     if (isUnpairing) {
         AlertDialog(
@@ -85,17 +66,21 @@ fun SettingsScreen(phone: PhoneState, isPairing: Boolean, actions: Actions) {
     }
 }
 
-/** A row that can only be tapped if there's something to do. */
 @Composable
-private fun Item(title: String, detail: String?, isOn: Boolean = false, onClick: (() -> Unit)?) {
-    ListItem(
-        headlineContent = { Text(title) },
-        supportingContent = detail?.let { { Text(it) } },
-        trailingContent = if (!isOn) null else {
-            { Icon(painterResource(R.drawable.ic_check), null, tint = MaterialTheme.colorScheme.primary) }
-        },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = if (onClick == null) Modifier.semantics(mergeDescendants = true) {}
-            else Modifier.clickable(role = Role.Button, onClick = onClick),
-    )
+private fun About() {
+    val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val version = remember {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(16.dp).semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Image(painterResource(R.drawable.logo), contentDescription = null, Modifier.width(44.dp))
+        Column {
+            Text("Relay", color = colors.onSurface, style = MaterialTheme.typography.bodyLarge)
+            Text("Version $version", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
 }

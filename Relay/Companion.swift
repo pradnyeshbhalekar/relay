@@ -1,5 +1,7 @@
 import CryptoKit
+import AppKit
 import Foundation
+import UniformTypeIdentifiers
 import Network
 import Observation
 
@@ -58,6 +60,13 @@ struct PhoneInfo: Equatable, Sendable {
     var canShare = false
     /// True on mobile data, or a hotspot that counts as it.
     var isMetered = false
+    /// Whether it lets this Mac see its files. Nil if its app is too old for that.
+    var canBrowse: Bool?
+    enum DoNotDisturb: String { case on, off, notAllowed }
+    /// Nil if its app is too old for that.
+    var doNotDisturb: DoNotDisturb?
+    /// Came in the same version.
+    var canWatchCopies: Bool { doNotDisturb != nil }
 }
 
 enum WebLink {
@@ -133,8 +142,12 @@ final class Companion {
     private(set) var audio: CallAudio?
     /// Nil while disconnected.
     private(set) var info: PhoneInfo?
-    /// How much of the current file has gone to the phone, from 0 to 1. Nil when none is.
-    private(set) var fileProgress: Double?
+    /// Files going to the phone, and for a moment after that how it went.
+    private(set) var sending: OutgoingFiles?
+    /// The latest file from the phone, until it's put away.
+    private(set) var receivedFile: ReceivedFile?
+    var isSendingFiles: Bool { sending?.stage == .sending }
+    @ObservationIgnored private var fileTask: Task<Void, Never>?
 
     @ObservationIgnored var onSnapshot: (NotificationSnapshot) -> Void = { _ in }
     /// Comes before the notifications that use it.
@@ -148,6 +161,12 @@ final class Companion {
     @ObservationIgnored var onSound: (Data) -> Void = { _ in }
     @ObservationIgnored var onSoundEnded: (_ session: String) -> Void = { _ in }
     @ObservationIgnored var onClipboard: (String) -> Void = { _ in }
+    /// Something was copied on the phone, while watched.
+    @ObservationIgnored var onCopy: (String) -> Void = { _ in }
+    @ObservationIgnored var onCopiesEnded: () -> Void = {}
+    /// The phone has connected and told what it can do.
+    @ObservationIgnored var onReady: () -> Void = {}
+    @ObservationIgnored var onLeft: () -> Void = {}
     /// Called with a file from the phone, once it's in Downloads.
     @ObservationIgnored var onFile: (URL) -> Void = { _ in }
     @ObservationIgnored var onFileProblem: (_ name: String, RelayError) -> Void = { _, _ in }
@@ -156,6 +175,41 @@ final class Companion {
     /// The phone wants this Mac to start or stop ringing. Returns the reason if it can't.
     @ObservationIgnored var onRingMac: (_ isOn: Bool) -> RelayError? = { _ in .commandFailed }
     @ObservationIgnored var onDisconnected: () -> Void = {}
+    enum MacControl: Equatable { case playPause, next, previous, lock, volume(Int), mute(Bool) }
+    /// The phone started or stopped showing the controls for this Mac.
+    @ObservationIgnored var onMacWatch: (_ isOn: Bool) -> Void = { _ in }
+    @ObservationIgnored var onMacControl: (MacControl) -> RelayError? = { _ in .commandFailed }
+    /// A file this Mac asked for is in Downloads, or nil if it isn't coming.
+    @ObservationIgnored var onFetched: (_ fetch: String, URL?) -> Void = { _, _ in }
+    /// The phone's latest calls, while wanted. Kept in memory only.
+    private(set) var pastCalls: [PastCall] = []
+    /// Nil until the phone has answered.
+    private(set) var mayReadPastCalls: Bool?
+    private(set) var pastCallsFailed = false
+    /// Counted, because a new view can appear before the old one is gone.
+    @ObservationIgnored var pastCallViewers = 0 {
+        didSet {
+            guard (pastCallViewers > 0) != (oldValue > 0) else { return }
+            send(["type": "callLog", "open": pastCallViewers > 0])
+        }
+    }
+    /// Nil if nothing plays, or nobody's looking.
+    private(set) var phoneMedia: PhoneMedia?
+    @ObservationIgnored var mediaViewers = 0 {
+        didSet {
+            guard (mediaViewers > 0) != (oldValue > 0) else { return }
+            send(["type": "phoneWatch", "on": mediaViewers > 0])
+            if mediaViewers == 0 { phoneMedia = nil }
+        }
+    }
+    struct PictureWishes: Equatable { var screenshots = false, photos = false }
+    @ObservationIgnored var pictureWishes = PictureWishes() { didSet { if pictureWishes != oldValue { sendWishes() } } }
+    @ObservationIgnored var onNewPicture: (NewPicture) -> Void = { _ in }
+    /// For files that are only looked at. Emptied when Relay starts.
+    @ObservationIgnored var quietFolder = URL.temporaryDirectory.appending(path: "Relay pictures", directoryHint: .isDirectory)
+    @ObservationIgnored private var quietFetches: [String: (URL?) -> Void] = [:]
+    @ObservationIgnored private var lists: [String: FileList] = [:]
+    @ObservationIgnored private var thumbnails: [String: Data] = [:]
     /// What the phone shows about this Mac. Nothing is sent while this gives nil.
     @ObservationIgnored var macDetails: () -> MacDetails? = { nil }
     /// What the phone doesn't have to send again over mobile data.
@@ -197,7 +251,7 @@ final class Companion {
     @ObservationIgnored private var received = Data()
     @ObservationIgnored private var lastHeard = Date.now
     @ObservationIgnored private var upkeep: Task<Void, Never>?
-    @ObservationIgnored private var incoming: IncomingFile?
+    @ObservationIgnored private var incoming: [String: IncomingFile] = [:]
     @ObservationIgnored private var requests: [String: CheckedContinuation<Answer, Never>] = [:]
 
     init(file: URL = .applicationSupportDirectory.appending(path: "Relay/companion.json")) {
@@ -348,6 +402,10 @@ final class Companion {
     func saveSoundSecret(_ secret: String) async throws { try await callRequest("soundSecret", ["secret": secret]) }
     func sendSound(_ piece: Data) { send(["type": "sound", "data": piece.base64EncodedString()]) }
 
+    func watchCopies(_ isOn: Bool) async throws { try await callRequest("watchCopies", ["on": isOn]) }
+    func saveCopySecret(_ secret: String) async throws { try await callRequest("copySecret", ["secret": secret]) }
+    func setDoNotDisturb(_ isOn: Bool) async throws { try await callRequest("dnd", ["on": isOn]) }
+
     func setRinging(_ isOn: Bool) async throws { try await callRequest("ring", ["on": isOn]) }
 
     func sendLink(_ text: String) async throws {
@@ -362,21 +420,48 @@ final class Companion {
         try await callRequest("clipboard", ["text": text, "secret": isSecret])
     }
 
-    /// Sends files one after the other, and stops at the first that fails.
+    /// Sends files one after the other, and stops at the first that fails. More can be added on the way.
     func sendFiles(_ files: [URL]) {
-        guard fileProgress == nil, !files.isEmpty else { return }
-        fileProgress = 0
-        Task {
-            for file in files {
-                fileProgress = 0
+        guard !files.isEmpty else { return }
+        if isSendingFiles {
+            sending?.files += files
+            return
+        }
+        sending = OutgoingFiles(files: files)
+        fileTask = Task {
+            while let current = sending, current.index < current.files.count {
+                let file = current.files[current.index]
+                sending?.progress = 0
                 do { try await sendFile(file) } catch {
-                    onFileProblem(file.lastPathComponent, error as? RelayError ?? .fileUnreadable)
-                    break
+                    // Cancelled, so there's nothing to report.
+                    guard !Task.isCancelled else { return }
+                    let problem = error as? RelayError ?? .fileUnreadable
+                    sending?.stage = .failed(problem.message)
+                    onFileProblem(file.lastPathComponent, problem)
+                    return
                 }
+                guard !Task.isCancelled else { return }
+                sending?.index += 1
             }
-            fileProgress = nil
+            sending?.stage = .done
+            try? await Task.sleep(for: .seconds(6))
+            if !Task.isCancelled { sending = nil }
         }
     }
+
+    /// Stops sending, or puts away how it went.
+    func cancelFiles() {
+        fileTask?.cancel()
+        sending = nil
+    }
+
+    func retryFiles() {
+        guard let files = sending?.remaining, !isSendingFiles else { return }
+        cancelFiles()
+        sendFiles(files)
+    }
+
+    func dismissReceived() { receivedFile = nil }
 
     private func sendFile(_ url: URL) async throws {
         guard state == .connected else { throw RelayError.phoneNotFound }
@@ -389,9 +474,12 @@ final class Companion {
         do {
             var size = 0
             while let data = try await Self.read(handle), !data.isEmpty {
+                try Task.checkCancellation()
                 try await fileRequest("fileChunk", ["file": id, "data": data.base64EncodedString()])
                 size += data.count
-                fileProgress = min(Double(size) / Double(max(total, 1)), 1)
+                // Cancelling may have started another one by now.
+                try Task.checkCancellation()
+                sending?.progress = min(Double(size) / Double(max(total, 1)), 1)
             }
             try await fileRequest("fileEnd", ["file": id, "size": size])
         } catch {
@@ -414,6 +502,85 @@ final class Companion {
         case .failed(let name): throw RelayError(rawValue: name) ?? .fileNotSent
         case .noAnswer, .dropped: throw RelayError.fileNotSent
         }
+    }
+
+    // MARK: The phone's files
+
+    private struct FileList: Decodable {
+        struct Item: Decodable {
+            let name: String
+            let folder: Bool
+            let size, modified: Double
+        }
+        let id: String
+        let items: [Item]
+        var more: Bool?
+    }
+
+    func listFiles(_ path: String) async throws -> (items: [PhoneFile], hasMore: Bool) {
+        let id = UUID().uuidString
+        defer { lists[id] = nil }
+        try await ask("files", ["path": path], id: id)
+        guard let list = lists[id] else { throw RelayError.folderUnreadable }
+        let items = list.items.map {
+            PhoneFile(path: path.isEmpty ? $0.name : path + "/" + $0.name, name: $0.name, isFolder: $0.folder,
+                size: Int(min(max($0.size, 0), 1e15)), modified: Date(timeIntervalSince1970: $0.modified / 1000))
+        }
+        return (items, list.more == true)
+    }
+
+    func thumbnail(_ path: String) async throws -> Data? {
+        let id = UUID().uuidString
+        defer { thumbnails[id] = nil }
+        try await ask("thumbnail", ["path": path], id: id)
+        return thumbnails[id]
+    }
+
+    /// The phone sends it like any other file, and onFetched tells when it's here.
+    /// With `quietly`, it goes in quietFolder instead, isn't shown as received, and only that is told.
+    func fetchFile(_ path: String, as fetch: String, quietly: ((URL?) -> Void)? = nil) async throws {
+        let isQuiet = quietly != nil
+        quietFetches[fetch] = quietly
+        do {
+            try await ask("fetchFile", ["path": path, "fetch": fetch, "quiet": isQuiet], id: UUID().uuidString)
+        } catch {
+            quietFetches[fetch] = nil
+            throw error
+        }
+    }
+
+    func discardQuiet(_ file: URL) { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+
+    func cancelFetch(_ fetch: String) { send(["type": "fetchCancel", "fetch": fetch]) }
+
+    private func endFetch(_ fetch: String, _ file: URL?) {
+        if let quietly = quietFetches.removeValue(forKey: fetch) { quietly(file) } else { onFetched(fetch, file) }
+    }
+
+    private func sendWishes() {
+        send(["type": "watchPictures", "screenshots": pictureWishes.screenshots, "photos": pictureWishes.photos])
+    }
+
+    func controlPhoneMedia(_ action: String) {
+        // The phone's answer is what it plays next.
+        Task { _ = await request("phoneControl", ["action": action]) }
+    }
+
+    private func ask(_ type: String, _ values: [String: any Sendable], id: String) async throws {
+        guard state == .connected else { throw RelayError.phoneNotFound }
+        guard !isAway else { throw RelayError.homeOnly }
+        switch await request(type, values, timeout: 20, id: id) {
+        case .done: return
+        case .failed(let name): throw RelayError(rawValue: name) ?? .commandFailed
+        case .noAnswer, .dropped: throw RelayError.timedOut
+        }
+    }
+
+    func sendMedia(_ media: MacMedia) {
+        send([
+            "type": "macMedia", "volume": media.volume ?? NSNull(), "muted": media.isMuted,
+            "title": media.title ?? NSNull(), "artist": media.artist ?? NSNull(), "playing": media.isPlaying ?? NSNull(),
+        ])
     }
 
     func reloadContacts() { send(["type": "contacts"]) }
@@ -441,8 +608,9 @@ final class Companion {
         }
     }
 
-    private func request(_ type: String, _ values: [String: any Sendable], timeout: Int = 10) async -> Answer {
-        let id = UUID().uuidString
+    private func request(
+        _ type: String, _ values: [String: any Sendable], timeout: Int = 10, id: String = UUID().uuidString
+    ) async -> Answer {
         return await withCheckedContinuation { continuation in
             requests[id] = continuation
             send(values.merging(["type": type, "id": id]) { $1 })
@@ -562,7 +730,7 @@ final class Companion {
     }
 
     private var isIdle: Bool {
-        calls?.isEmpty != false && fileProgress == nil && incoming == nil && requests.isEmpty && !isMacRinging
+        calls?.isEmpty != false && !isSendingFiles && incoming.isEmpty && requests.isEmpty && !isMacRinging
     }
 
     private func stopAttempts() {
@@ -635,6 +803,9 @@ final class Companion {
         sendChosenApps()
         sendDetails()
         if wantsTexts { reloadTexts() }
+        if pastCallViewers > 0 { send(["type": "callLog", "open": true]) }
+        if mediaViewers > 0 { send(["type": "phoneWatch", "on": true]) }
+        if pictureWishes != PictureWishes() { sendWishes() }
         receive(on: new)
     }
 
@@ -647,12 +818,18 @@ final class Companion {
         if state == .connected { searchBegan = .now }
         if pairing != nil { state = .searching }
         for id in Array(requests.keys) { finish(id, .dropped) }
-        dropFile()
+        for file in Array(incoming.keys) { dropFile(file) }
         audio = nil
         info = nil
         calls = nil
+        pastCalls = []
+        mayReadPastCalls = nil
+        pastCallsFailed = false
+        phoneMedia = nil
+        for fetch in Array(quietFetches.keys) { endFetch(fetch, nil) }
         onCalls()
         onDisconnected()
+        onLeft()
     }
 
     private func receive(on connection: NWConnection) {
@@ -672,7 +849,11 @@ final class Companion {
         while let end = received.firstIndex(of: UInt8(ascii: "\n")) {
             let line = received[received.startIndex..<end]
             received = Data(received[received.index(after: end)...])
-            if let message = try? JSONDecoder().decode(Message.self, from: line) { handle(message) }
+            if let message = try? JSONDecoder().decode(Message.self, from: line) {
+                handle(message)
+            } else if let list = try? JSONDecoder().decode(FileList.self, from: line), requests[list.id] != nil {
+                lists[list.id] = list
+            }
         }
     }
 
@@ -704,6 +885,35 @@ final class Companion {
         var apps: [String]?
         var items: [Item]?
         var app, name, icon, id, error: String?
+        var fetch, action: String?
+        var files, open, auto: Bool?
+        var dnd: String?
+        var value: Value?
+        var entries: [PastCall]?
+        var title, artist, path, kind: String?
+        var playing: Bool?
+        var art: Data?
+
+        /// A level, or on and off.
+        enum Value: Decodable {
+            case number(Double), isOn(Bool)
+            init(from decoder: any Decoder) throws {
+                let value = try decoder.singleValueContainer()
+                if let isOn = try? value.decode(Bool.self) { self = .isOn(isOn) } else { self = .number(try value.decode(Double.self)) }
+            }
+        }
+
+        var control: MacControl? {
+            switch (action, value) {
+            case ("playPause", _): .playPause
+            case ("next", _): .next
+            case ("previous", _): .previous
+            case ("lock", _): .lock
+            case ("volume", .number(let level)): .volume(Int(min(max(level, 0), 100)))
+            case ("mute", .isOn(let isOn)): .mute(isOn)
+            default: nil
+            }
+        }
     }
 
     private func handle(_ message: Message) {
@@ -722,10 +932,13 @@ final class Companion {
                 battery: message.battery.flatMap { (0...100).contains($0) ? $0 : nil },
                 isCharging: message.charging == true, isRinging: message.ringing == true,
                 canShare: message.shares == true,
-                isMetered: message.metered == true)
+                isMetered: message.metered == true, canBrowse: message.files,
+                doNotDisturb: message.dnd.map { PhoneInfo.DoNotDisturb(rawValue: $0) ?? .notAllowed })
             remember(home: message.home, model: message.model)
+            let isFirst = info == nil
             info = new
             onInfo(new)
+            if isFirst { onReady() }
         case "link":
             if let link = message.link.flatMap(WebLink.parse) { onLink(link) }
         case "sound":
@@ -734,10 +947,36 @@ final class Companion {
             onSoundEnded(message.session ?? "")
         case "clipboard":
             guard let id = message.id, let text = message.text, !text.isEmpty else { return }
-            onClipboard(text)
+            if message.auto == true { onCopy(text) } else { onClipboard(text) }
             confirm(id)
+        case "copiesEnded": onCopiesEnded()
         case "fileStart", "fileChunk", "fileEnd", "fileCancel":
             takeFile(message)
+        case "callLog":
+            guard pastCallViewers > 0 else { break }
+            mayReadPastCalls = message.allowed == true
+            pastCallsFailed = message.failed == true
+            pastCalls = message.allowed == true ? message.entries ?? [] : []
+        case "phoneMedia":
+            guard mediaViewers > 0 else { break }
+            phoneMedia = message.title.map {
+                PhoneMedia(title: $0, artist: message.artist, app: message.app, isPlaying: message.playing == true, art: message.art)
+            }
+        case "newPicture":
+            if let path = message.path, !isAway {
+                // Android can't always make a small version.
+                let preview = message.data.flatMap(NSImage.init(data:)) ?? NSWorkspace.shared.icon(for: .image)
+                onNewPicture(NewPicture(path: path, name: IncomingFile.safeName(message.name ?? ""),
+                    isScreenshot: message.kind == "screenshot", preview: preview))
+            }
+        // One with something in it has its own kind of items, and is taken before this.
+        case "fileList":
+            if let id = message.id, requests[id] != nil { lists[id] = FileList(id: id, items: []) }
+        case "macWatch": onMacWatch(message.on == true)
+        case "macControl":
+            if let id = message.id { confirm(id, error: message.control.map(onMacControl) ?? .commandFailed) }
+        case "thumbnail":
+            if let id = message.id, requests[id] != nil { thumbnails[id] = message.data }
         case "ringMac":
             if let id = message.id { confirm(id, error: onRingMac(message.on == true)) }
         case "missed":
@@ -778,43 +1017,66 @@ final class Companion {
     }
 
     private func takeFile(_ message: Message) {
-        let current = message.file == incoming?.id ? incoming : nil
-        if message.type == "fileCancel" {
-            if current != nil { dropFile() }
-            return
-        }
-        guard let id = message.id, let file = message.file else { return }
+        guard let file = message.file else { return }
+        if message.type == "fileCancel" { return dropFile(file) }
+        guard let id = message.id else { return }
+        let current = incoming[file]
         do {
             switch message.type {
             case "fileStart":
-                dropFile()
-                incoming = try IncomingFile(id: file, name: message.name ?? "")
+                dropFile(file)
+                guard incoming.count < 16 else { throw RelayError.fileNotSaved }
+                let new = try IncomingFile(id: file, name: message.name ?? "")
+                new.total = message.size.flatMap { $0 > 0 ? $0 : nil }
+                new.fetch = message.fetch
+                incoming[file] = new
+                if message.fetch.flatMap({ quietFetches[$0] }) == nil {
+                    receivedFile = ReceivedFile(id: file, name: new.name, progress: new.total.map { _ in 0 })
+                }
             case "fileChunk":
                 guard let current, let data = message.data else { throw RelayError.fileNotSaved }
                 try current.add(data)
+                if let total = current.total, receivedFile?.id == file {
+                    receivedFile?.progress = min(Double(current.size) / Double(total), 1)
+                }
             default:
                 guard let current else { throw RelayError.fileNotSaved }
                 let part = try current.finish(expected: message.size)
-                incoming = nil
+                incoming[file] = nil
+                let isQuiet = current.fetch.flatMap { quietFetches[$0] } != nil
                 Task {
                     do {
-                        let saved = try await IncomingFile.save(part, as: current.name, in: downloads)
+                        // Each in a folder of its own, so that it keeps its name.
+                        let folder = isQuiet ? quietFolder.appending(path: UUID().uuidString, directoryHint: .isDirectory) : downloads
+                        if isQuiet {
+                            try? FileManager.default.createDirectory(
+                                at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                        }
+                        let saved = try await IncomingFile.save(part, as: current.name, in: folder)
                         confirm(id)
-                        onFile(saved)
-                    } catch { confirm(id, error: .fileNotSaved) }
+                        if receivedFile?.id == file { receivedFile?.url = saved }
+                        // You're waiting for one you asked for, so it needs no notification.
+                        if let fetch = current.fetch { endFetch(fetch, saved) } else { onFile(saved) }
+                    } catch {
+                        if receivedFile?.id == file { receivedFile = nil }
+                        confirm(id, error: .fileNotSaved)
+                        if let fetch = current.fetch { endFetch(fetch, nil) }
+                    }
                 }
                 return
             }
             confirm(id)
         } catch {
-            dropFile()
+            dropFile(file)
             confirm(id, error: .fileNotSaved)
         }
     }
 
-    private func dropFile() {
-        incoming?.discard()
-        incoming = nil
+    private func dropFile(_ file: String) {
+        guard let dropped = incoming.removeValue(forKey: file) else { return }
+        if receivedFile?.id == file { receivedFile = nil }
+        dropped.discard()
+        if let fetch = dropped.fetch { endFetch(fetch, nil) }
     }
 
     private func confirm(_ id: String, error: RelayError? = nil) {
@@ -836,7 +1098,7 @@ final class Companion {
         sentDetails = details
         send([
             "type": "mac", "name": details.name, "battery": details.battery ?? NSNull(),
-            "charging": details.isCharging, "canRing": true, "ringing": isMacRinging,
+            "charging": details.isCharging, "canRing": true, "controls": true, "ringing": isMacRinging,
             "online": usesAway ? onlineServer()?.absoluteString ?? "" : "",
         ])
     }

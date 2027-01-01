@@ -3,7 +3,7 @@ import SwiftUI
 /// Relay's window: a sidebar, and one page at a time.
 struct MainWindow: View {
     enum Page: String, CaseIterable, Identifiable {
-        case home = "Home", messages = "Messages", calls = "Calls", notifications = "Notifications", settings = "Settings"
+        case home = "Home", messages = "Messages", calls = "Calls", files = "Files", notifications = "Notifications", settings = "Settings"
         /// Where the open page is saved. The menus change it there too.
         static let savedKey = "page"
         var id: Self { self }
@@ -12,6 +12,7 @@ struct MainWindow: View {
             case .home: "house.fill"
             case .messages: "message.fill"
             case .calls: "phone.fill"
+            case .files: "folder.fill"
             case .notifications: "bell.fill"
             case .settings: "gearshape.fill"
             }
@@ -23,6 +24,9 @@ struct MainWindow: View {
     let texts: TextMonitor
     let clipboard: ClipboardSync
     let codes: LoginCodes
+    let files: PhoneFiles
+    let pictures: NewPictures
+    let copies: PhoneCopies
     let showCall: () -> Void
     let showPairing: () -> Void
     @AppStorage(Page.savedKey) private var page = Page.home
@@ -65,10 +69,12 @@ struct MainWindow: View {
                 texts.wantsTyping = true
                 page = .messages
             }
+        case .files:
+            FilesPage(companion: companion, files: files)
         case .notifications:
             NotificationsPage(notifications: notifications)
         case .settings:
-            SettingsPage(notifications: notifications, clipboard: clipboard, codes: codes, showPairing: showPairing)
+            SettingsPage(monitor: monitor, notifications: notifications, clipboard: clipboard, codes: codes, pictures: pictures, copies: copies, showPairing: showPairing)
         }
     }
 }

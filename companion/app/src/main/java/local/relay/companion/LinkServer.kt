@@ -47,13 +47,14 @@ class LinkServer(private val listener: RelayListener) {
         /** What this phone asked the Mac to do and hasn't heard back about. */
         val questions = ConcurrentHashMap<String, CompletableFuture<Boolean>>()
         @Volatile var isClosed = false
+        /** Whether the Mac was told that its controls are on this phone's screen. */
+        var isWatched = false
+        @Volatile var watches: Watches? = null
     }
 
     private val nsd = listener.getSystemService(NsdManager::class.java)
     /** All sending happens here, one message at a time. */
     private val sender = Executors.newSingleThreadScheduledExecutor()
-    /** One file at a time, away from [sender] so that calls and messages pass between the pieces. */
-    private val outgoing = Executors.newSingleThreadExecutor()
     private val updatePending = AtomicBoolean()
     private val contactsPending = AtomicBoolean()
     private val textsPending = AtomicBoolean()
@@ -61,6 +62,8 @@ class LinkServer(private val listener: RelayListener) {
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var client: Client? = null
     @Volatile private var stopped = false
+    /** The Mac takes one file at a time. The first in this line is being sent, and each gets true when it's next. */
+    private val line = ArrayDeque<CompletableFuture<Boolean>>()
 
     private val online = OnlineLink({ serverSocket?.localPort }, ::onlineTarget)
 
@@ -168,8 +171,6 @@ class LinkServer(private val listener: RelayListener) {
         // Saying goodbye to the Mac uses the network, which Android forbids on the screen's thread.
         thread(name = "relay-stop") { sockets.forEach { runCatching { it.close() } } }.join(1_000)
         sender.shutdownNow()
-        // Files still waiting fail by themselves, which also closes them.
-        outgoing.shutdown()
     }
 
     /** Groups bursts of changes into one update. */
@@ -192,79 +193,133 @@ class LinkServer(private val listener: RelayListener) {
         runCatching { sender.execute { sendStatus(me) } }
     }
 
+    /** A permission may have been turned on or off. */
+    fun accessChanged() {
+        statusChanged()
+        client?.watches?.accessChanged()
+    }
+
     fun openOnMac(link: String): Boolean {
         val me = client ?: return false
         send(me, JSONObject().put("type", "link").put("link", link))
         return true
     }
 
-    fun copyOnMac(text: String, done: (Boolean) -> Unit) = inTurn({ done(false) }) { me ->
-        val isDone = ask(me, JSONObject().put("type", "clipboard").put("text", text))
-        if (isDone) Recent.add(listener, file = null, isFromMac = false)
-        done(isDone)
+    /** Doesn't wait for files, which can take a while. */
+    fun copyOnMac(text: String, done: (Boolean) -> Unit) {
+        val me = client ?: return done(false)
+        thread(name = "relay-copy") {
+            val isDone = ask(me, JSONObject().put("type", "clipboard").put("text", text))
+            if (isDone) Recent.add(listener, file = null, isFromMac = false)
+            done(isDone)
+        }
     }
 
-    /** Doesn't wait its turn, because a big file could be on its way. */
     fun ringMac(isOn: Boolean, done: (Boolean) -> Unit) {
         val me = client?.takeIf { it.mac?.canRing == true } ?: return done(false)
         thread(name = "relay-ring") { done(ask(me, JSONObject().put("type", "ringMac").put("on", isOn), seconds = 10)) }
     }
 
-    /** Reports how many of the files the Mac has saved. */
-    fun sendFiles(files: List<OutgoingFile>, done: (Int) -> Unit) = inTurn({
-        files.forEach { runCatching { it.stream.close() } }
-        done(0)
-    }) { me ->
-        if (me.isAway) {
-            files.forEach { runCatching { it.stream.close() } }
-            return@inTurn done(0)
+    /** [done] gets false if the Mac refused, didn't answer or isn't there. */
+    fun controlMac(action: String, value: Any?, done: (Boolean) -> Unit) {
+        val me = client?.takeIf { it.mac?.hasControls == true } ?: return done(false)
+        val id = UUID.randomUUID().toString()
+        val answer = CompletableFuture<Boolean>()
+        me.questions[id] = answer
+        answer.orTimeout(10, TimeUnit.SECONDS).whenComplete { isDone, _ -> me.questions.remove(id); done(isDone == true) }
+        if (me.isClosed) answer.complete(false)
+        // Without a value, this leaves it out.
+        send(me, JSONObject().put("type", "macControl").put("id", id).put("action", action).put("value", value))
+    }
+
+    fun macWatchChanged() { client?.let(::updateWatch) }
+
+    /** The Mac forgets it when the connection ends, so this is also for every new one. */
+    private fun updateWatch(me: Client) {
+        runCatching {
+            sender.execute {
+                val isOn = MacControls.isShown
+                if (me.mac?.hasControls != true || me.isWatched == isOn) return@execute
+                me.isWatched = isOn
+                runCatching { write(me, JSONObject().put("type", "macWatch").put("on", isOn).toString()) }
+                    .onFailure { runCatching { me.socket.close() } }
+            }
         }
-        done(files.count { file ->
-            runCatching { file.stream.use { sendFile(me, file.name, it) } }.getOrDefault(false)
-                .also { if (it) Recent.add(listener, file.name, isFromMac = false) }
-        })
     }
 
-    private fun inTurn(failed: () -> Unit, action: (Client) -> Unit) {
-        val me = client ?: return failed()
-        runCatching { outgoing.execute { action(me) } }.onFailure { failed() }
+    /**
+     * Returns when the Mac has saved it, or won't. [confirmed] gets the number of bytes the Mac has so far.
+     * Calls and messages pass between the pieces.
+     */
+    fun sendFile(file: OutgoingFile, confirmed: (Long) -> Unit): OutgoingFile.Result {
+        val me = client?.takeIf { !it.isAway } ?: return OutgoingFile.Result.REFUSED
+        return inTurn(file) { send(me, file, fetch = null, confirmed) }
     }
 
-    private fun sendFile(me: Client, name: String, stream: InputStream): Boolean {
+    /** One that the Mac asked for. */
+    private fun deliver(me: Client, file: OutgoingFile, fetch: String, isQuiet: Boolean) {
+        val result = inTurn(file) { send(me, file, fetch) {} }
+        if (result == OutgoingFile.Result.SENT && !isQuiet) Recent.add(listener, file.name, isFromMac = false)
+    }
+
+    private fun inTurn(file: OutgoingFile, send: () -> OutgoingFile.Result): OutgoingFile.Result {
+        val turn = CompletableFuture<Boolean>()
+        synchronized(line) { line += turn; if (line.size == 1) turn.complete(true) }
+        return try {
+            file.waitFor(turn)
+            if (turn.get()) send() else OutgoingFile.Result.REFUSED
+        } catch (_: InterruptedException) {
+            OutgoingFile.Result.REFUSED
+        } finally {
+            file.waitFor(null)
+            synchronized(line) { line -= turn; line.firstOrNull()?.complete(true) }
+        }
+    }
+
+    private fun send(me: Client, file: OutgoingFile, fetch: String?, confirmed: (Long) -> Unit): OutgoingFile.Result {
+        if (me.isClosed || file.isCancelled) return OutgoingFile.Result.REFUSED
         val id = UUID.randomUUID().toString()
         fun message(type: String) = JSONObject().put("type", type).put("file", id)
-        if (!ask(me, message("fileStart").put("name", name))) return false
         var isSaved = false
         try {
+            // What isn't known is left out.
+            val start = message("fileStart").put("name", file.name).put("size", file.size).put("fetch", fetch)
+            if (!ask(me, start, file = file)) return OutgoingFile.Result.REFUSED
             val buffer = ByteArray(CHUNK)
             var size = 0L
             while (true) {
-                val count = stream.readNBytes(buffer, 0, CHUNK)
+                val count = try { file.stream.readNBytes(buffer, 0, CHUNK) } catch (_: Exception) {
+                    return OutgoingFile.Result.UNREADABLE
+                }
+                if (file.isCancelled) return OutgoingFile.Result.REFUSED
                 if (count == 0) break
                 val data = Base64.encodeToString(buffer, 0, count, Base64.NO_WRAP)
-                if (!ask(me, message("fileChunk").put("data", data))) return false
+                if (!ask(me, message("fileChunk").put("data", data), file = file)) return OutgoingFile.Result.REFUSED
                 size += count
+                confirmed(size)
             }
-            // The first time, macOS asks whether Relay may use Downloads.
+            // The first time, macOS asks whether Relay may use Downloads. Too late to cancel: the Mac has it all.
             isSaved = ask(me, message("fileEnd").put("size", size), seconds = 120)
-            return isSaved
+            return if (isSaved) OutgoingFile.Result.SENT else OutgoingFile.Result.REFUSED
         } finally {
             if (!isSaved) send(me, message("fileCancel"))
         }
     }
 
-    /** Waits for the Mac's answer. False if it refused, didn't answer or disconnected. */
-    private fun ask(me: Client, message: JSONObject, seconds: Long = 30): Boolean {
+    /** Waits for the Mac's answer. False if it refused, didn't answer or disconnected, or if [file] was cancelled. */
+    private fun ask(me: Client, message: JSONObject, seconds: Long = 30, file: OutgoingFile? = null): Boolean {
         val id = UUID.randomUUID().toString()
         val answer = CompletableFuture<Boolean>()
         me.questions[id] = answer
         return try {
             if (me.isClosed) return false
+            file?.waitFor(answer)
             send(me, message.put("id", id))
             answer.get(seconds, TimeUnit.SECONDS)
         } catch (_: Exception) {
             false
         } finally {
+            file?.waitFor(null)
             me.questions.remove(id)
         }
     }
@@ -311,6 +366,12 @@ class LinkServer(private val listener: RelayListener) {
         var incoming: IncomingFile? = null
         var sound: CallSound? = null
         var soundSession = ""
+        val files = FileRequests(
+            me.isAway, reply = { send(me, it) }, confirm = { request, error -> confirm(me, request, error) },
+            deliver = { file, fetch, isQuiet -> deliver(me, file, fetch, isQuiet) })
+        val watches = Watches(
+            listener, me.isAway, reply = { send(me, it) }, confirm = { request, error -> confirm(me, request, error) })
+        me.watches = watches
         fun incoming(message: JSONObject) = incoming?.takeIf { it.id == message.getString("file") }
         try {
             while (!stopped) {
@@ -352,9 +413,24 @@ class LinkServer(private val listener: RelayListener) {
                         val file = incoming(message)!!
                         file.finish(message.getLong("size"))
                         incoming = null
-                        Recent.add(listener, file.name, isFromMac = true)
+                        Recent.add(listener, file.name, isFromMac = true, place = file.uri)
                     })
                     "fileCancel" -> if (incoming(message) != null) { incoming?.discard(); incoming = null }
+                    "files" -> files.list(message)
+                    "thumbnail" -> files.picture(message)
+                    "fetchFile" -> files.fetch(message)
+                    "fetchCancel" -> files.cancel(message.getString("fetch"))
+                    "callLog" -> watches.callLog(message.getBoolean("open"))
+                    "phoneWatch" -> watches.phoneWatch(message.getBoolean("on"))
+                    "phoneControl" -> watches.phoneControl(message)
+                    "copySecret" -> confirm(me, message, attempt {
+                        CopyWatch.saveSecret(listener, message.getString("secret"))
+                    })
+                    "watchCopies" -> watches.watchCopies(message)
+                    "dnd" -> watches.setQuiet(message)
+                    "watchPictures" -> watches.watchPictures(
+                        message.optBoolean("screenshots"), message.optBoolean("photos"))
+                    "macMedia" -> if (client === me) MacControls.hear(MacMedia.from(message))
                     "done" -> me.questions.remove(message.getString("id"))?.complete(message.isNull("error"))
                     "soundSecret" -> confirm(me, message, attempt {
                         CallSound.saveSecret(listener, message.getString("secret"))
@@ -412,6 +488,7 @@ class LinkServer(private val listener: RelayListener) {
                     }
                     "mac" -> {
                         me.mac = MacInfo.from(message)
+                        updateWatch(me)
                         // An older Mac doesn't say.
                         if (message.has("online") && Pairing.setOnline(listener, message.getString("online"))) online.update()
                     }
@@ -420,10 +497,16 @@ class LinkServer(private val listener: RelayListener) {
                 }
             }
         } finally {
-            if (client === me) { client = null; if (!stopped) macLeft() }
+            if (client === me) {
+                client = null
+                MacControls.hear(null)
+                if (!stopped) macLeft()
+            }
             incoming?.discard()
             sound?.stop()
             me.isClosed = true
+            files.close()
+            watches.close()
             me.questions.values.forEach { it.complete(false) }
         }
     }
@@ -492,9 +575,12 @@ class LinkServer(private val listener: RelayListener) {
     /** Android lets background apps write to the clipboard, but not read it. */
     private fun copy(text: String, isSecret: Boolean) {
         val clip = ClipData.newPlainText("From your Mac", text)
-        // Keeps passwords out of the preview Android shows.
-        if (isSecret) clip.description.extras =
-            PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+        clip.description.extras = PersistableBundle().apply {
+            // Keeps passwords out of the preview Android shows.
+            if (isSecret) putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            // Keeps CopyHelper from sending it back.
+            putBoolean(CopyLink.FROM_MAC, true)
+        }
         listener.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
     }
 

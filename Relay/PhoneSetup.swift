@@ -2,7 +2,7 @@ import Foundation
 import Network
 
 /// The things Android only allows through adb: controlling calls and seeing hidden login codes, which are
-/// needed once, and moving a call's sound to the Mac, which is needed after each phone restart. Relay uses adb for nothing else.
+/// needed once, and moving a call's sound or copied text to the Mac, which is needed after each phone restart. Relay uses adb for nothing else.
 enum PhoneSetup {
     private static let paths = ["/opt/homebrew/bin/adb", "/usr/local/bin/adb"]
     /// A separate adb server for Wi-Fi, so this never disturbs one you're using.
@@ -40,13 +40,24 @@ enum PhoneSetup {
     /// after adb disconnects.
     @concurrent
     static func startSoundHelper(secret: String) async throws {
+        try await startHelper("AudioHelper", as: "relay-audio", secret: secret)
+    }
+
+    /// The same for CopyHelper. It's separate, so starting it never interrupts a call's sound.
+    @concurrent
+    static func startCopyHelper(secret: String) async throws {
+        try await startHelper("CopyHelper", as: "relay-copy", secret: secret)
+    }
+
+    @concurrent
+    private static func startHelper(_ helper: String, as name: String, secret: String) async throws {
         // The secret goes in through the input, because other programs can see a command's text.
         let command = "read -r S; A=$(pm path local.relay.companion | head -n 1 | cut -d: -f2);"
             + " [ -n \"$A\" ] || { echo missing; exit 1; };"
             // An earlier one has to be gone first, because both use the same port.
-            + " for i in 1 2 3 4 5; do P=$(pidof relay-audio) || break; kill -9 $P; sleep 0.2; done;"
-            + " RELAY_SECRET=$S CLASSPATH=$A setsid nohup app_process /system/bin --nice-name=relay-audio"
-            + " local.relay.companion.AudioHelper </dev/null >/data/local/tmp/relay-audio.log 2>&1 & echo started"
+            + " for i in 1 2 3 4 5; do P=$(pidof \(name)) || break; kill -9 $P; sleep 0.2; done;"
+            + " RELAY_SECRET=$S CLASSPATH=$A setsid nohup app_process /system/bin --nice-name=\(name)"
+            + " local.relay.companion.\(helper) </dev/null >/data/local/tmp/\(name).log 2>&1 & echo started"
         func start(on device: [String]) throws -> Bool {
             let result = try run(device + ["shell", command], input: secret + "\n")
             return result.status == 0 && result.output.contains("started")
