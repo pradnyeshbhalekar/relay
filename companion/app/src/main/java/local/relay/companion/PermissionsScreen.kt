@@ -3,10 +3,8 @@ package local.relay.companion
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,33 +31,29 @@ fun PermissionsScreen(phone: PhoneState, actions: Actions) {
                         step.short, if (isOn) "On" else "Turn on", hint = step.use, icon = step.icon, isToDo = !isOn) {
                         if (isOn) turningOff = step else actions.fix(step)
                     }
-                    Line()
                 }
                 Item(
                     "Recent calls", if (phone.hasCallLog) "On" else "Off", hint = "See who called on your Mac",
                     icon = R.drawable.ic_recent) {
                     if (phone.hasCallLog) isTurningOffCallLog = true else actions.changeCallLog()
                 }
-                Line()
                 Item(
                     "Phone files", if (phone.hasFiles) "On" else "Off",
                     hint = "Look through them on your Mac, without changing any", icon = R.drawable.ic_folder) {
                     if (phone.hasFiles) isTurningOffFiles = true else actions.changeFiles()
                 }
-                Line()
                 Item(
                     "Do Not Disturb", if (phone.hasQuiet) "On" else "Off", hint = "Silence this phone from your Mac",
                     icon = R.drawable.ic_quiet) {
                     if (phone.hasQuiet) isTurningOffQuiet = true else actions.changeQuiet()
                 }
-                Line()
                 Item(
                     "Call controls", if (phone.hasCallControl) "On" else "Set up", hint = "Answer and hang up from your Mac",
                     icon = R.drawable.ic_usb, isToDo = !phone.hasCallControl) { isExplaining = true }
             }
             Text(
                 "You can change these at any time. Android asks you, or opens its own settings.",
-                Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                Modifier.padding(horizontal = 4.dp, vertical = 16.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         }
     }
@@ -85,30 +79,19 @@ fun PermissionsScreen(phone: PhoneState, actions: Actions) {
             close = { isTurningOffFiles = false }, actions.changeFiles)
     }
     if (isExplaining) {
-        AlertDialog(
-            onDismissRequest = { isExplaining = false },
-            title = { Text("Call controls", style = MaterialTheme.typography.titleLarge) },
-            text = {
-                Text(
-                    if (phone.hasCallControl)
-                        "Your Mac turned this on over a USB cable. Android has no switch for it, so it stays on until you remove Relay."
-                    else "Android has no switch for this. Connect this phone to your Mac with a USB cable once, and click " +
-                        "Allow calls in Relay there.")
-            },
-            confirmButton = { TextButton(onClick = { isExplaining = false }) { Text("OK") } },
-        )
+        Ask(
+            "Call controls",
+            if (phone.hasCallControl)
+                "Your Mac turned this on over a USB cable. Android has no switch for it, so it stays on until you remove Relay."
+            else "Android has no switch for this. Plug this phone into your Mac once with a USB cable, " +
+                "with USB debugging on. Your Mac does the rest.",
+            "OK", dismiss = null, close = { isExplaining = false }) { isExplaining = false }
     }
 }
 
 @Composable
-private fun TurnOff(name: String, without: String, close: () -> Unit, openSettings: () -> Unit) = AlertDialog(
-    onDismissRequest = close,
-    title = {
-        // Do Not Disturb keeps its capitals.
-        val shown = if (name.startsWith("Do Not")) name else name.replaceFirstChar { it.lowercase() }
-        Text("Turn off $shown?", style = MaterialTheme.typography.titleLarge)
-    },
-    text = { Text(without) },
-    dismissButton = { TextButton(onClick = close) { Text("Keep it on") } },
-    confirmButton = { TextButton(onClick = { close(); openSettings() }) { Text("Open settings") } },
-)
+private fun TurnOff(name: String, without: String, close: () -> Unit, openSettings: () -> Unit) {
+    // Do Not Disturb keeps its capitals.
+    val shown = if (name.startsWith("Do Not")) name else name.replaceFirstChar { it.lowercase() }
+    Ask("Turn off $shown?", without, "Open settings", "Keep it on", close) { close(); openSettings() }
+}

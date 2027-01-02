@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.systemGestureExclusion
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +50,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -75,9 +77,11 @@ fun TouchpadScreen(phone: PhoneState, actions: Actions) {
 
 @Composable
 private fun Explain(title: String, detail: String, close: () -> Unit) = Page {
-    BackBar("Touchpad", close)
-    Headline(title, detail, Modifier.padding(vertical = 24.dp))
-    Box(Modifier)
+    Column(Modifier.padding(bottom = 12.dp)) {
+        BackBar("Touchpad", close)
+        MacStage(isConnected = false, Modifier.padding(top = 10.dp))
+        Headline(title, detail, Modifier.padding(top = 24.dp))
+    }
 }
 
 /** Passes on what the fingers and keys do, if the Mac can take it. */
@@ -162,8 +166,8 @@ private fun Pad(close: () -> Unit) {
         // Invisible, but it has to be somewhere for Android to give it the keyboard.
         AndroidView({ MacKeyboard(it, input).also { input.keyboard = it } }, Modifier.size(1.dp).alpha(0f))
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = if (isShort) 4.dp else 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = if (isShort) 4.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (!isShort) BackBar("Touchpad", close)
             TouchSurface(input, Modifier.weight(1f))
@@ -221,7 +225,7 @@ private fun TouchSurface(input: PadInput, modifier: Modifier) {
                     input.gestures.cancel()
                 }
             },
-        shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         if (hasHint) Box(contentAlignment = Alignment.Center) {
             Text(
@@ -248,7 +252,9 @@ private fun Buttons(input: PadInput, isTyping: Boolean) = Row(
                 keyboard.windowInsetsController?.show(ViewInsets.Type.ime())
             }
         },
-        Modifier.heightIn(min = 52.dp), contentPadding = PaddingValues(horizontal = 16.dp),
+        Modifier.heightIn(min = 54.dp), contentPadding = PaddingValues(horizontal = 20.dp),
+        colors = ButtonDefaults.filledTonalButtonColors(
+            MaterialTheme.colorScheme.onBackground, MaterialTheme.colorScheme.background),
     ) {
         Icon(
             painterResource(R.drawable.ic_keyboard), if (isTyping) "Hide keyboard" else "Show keyboard", Modifier.size(24.dp))
@@ -263,8 +269,8 @@ private fun Keys(input: PadInput) = Row(Modifier.fillMaxWidth(), horizontalArran
         input.feel(isDrag = false)
         input.keyboard?.press(name)
     }
-    PadButton({ press("escape") }) { ButtonText("Esc") }
-    PadButton({ press("tab") }) { ButtonText("Tab") }
+    PadButton({ press("escape") }) { KeyText("Esc") }
+    PadButton({ press("tab") }) { KeyText("Tab") }
     for ((name, label, turn) in listOf(
         Triple("left", "Left", 0f), Triple("up", "Up", 90f), Triple("down", "Down", 270f), Triple("right", "Right", 180f))) {
         PadButton({ press(name) }) {
@@ -275,8 +281,14 @@ private fun Keys(input: PadInput) = Row(Modifier.fillMaxWidth(), horizontalArran
 
 @Composable
 private fun RowScope.PadButton(onClick: () -> Unit, content: @Composable RowScope.() -> Unit) = FilledTonalButton(
-    onClick, Modifier.weight(1f).heightIn(min = 52.dp), contentPadding = PaddingValues(horizontal = 4.dp), content = content)
+    onClick, Modifier.weight(1f).heightIn(min = 54.dp), contentPadding = PaddingValues(horizontal = 4.dp), content = content)
 
 @Composable
 private fun ButtonText(text: String) =
     Text(text, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+
+/** Stays on one line, however large the text is. */
+@Composable
+private fun KeyText(text: String) = Text(
+    text, maxLines = 1, softWrap = false, overflow = TextOverflow.Visible,
+    style = MaterialTheme.typography.run { if (isTextLarge) labelMedium else labelLarge })

@@ -3,9 +3,9 @@ package local.relay.companion
 import android.content.Context
 import android.text.format.DateFormat
 import android.text.format.DateUtils
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -29,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -40,6 +43,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.util.Date
 import java.util.Locale
@@ -49,26 +53,25 @@ import java.util.Locale
 fun HomeScreen(phone: PhoneState, sending: Sending, transfer: Transfer?, actions: Actions) = Page {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Image(painterResource(R.drawable.logo), contentDescription = null, Modifier.width(36.dp))
+        Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "Relay", Modifier.padding(start = 10.dp).weight(1f).semantics { heading() },
-                color = colors.onBackground, style = MaterialTheme.typography.titleLarge)
+                "Relay", Modifier.weight(1f).semantics { heading() },
+                color = colors.onBackground, style = MaterialTheme.typography.headlineSmall)
             // Moved so that the icon itself lines up with the edge of the page.
             IconButton(onClick = { actions.show(Place.SETTINGS) }, Modifier.offset(x = 12.dp)) {
-                Icon(painterResource(R.drawable.ic_settings), "Settings", tint = colors.onSurfaceVariant)
+                Icon(painterResource(R.drawable.ic_settings), "Settings", tint = colors.onBackground)
             }
         }
         Status(phone, actions)
         QuickActions(phone, sending, actions)
         if (transfer != null) {
             Surface(
-                Modifier.padding(top = 12.dp).fillMaxWidth(), shape = MaterialTheme.shapes.large,
+                Modifier.padding(top = 10.dp).fillMaxWidth(), shape = MaterialTheme.shapes.large,
                 color = colors.surfaceContainer,
             ) {
                 TransferStatus(
                     transfer, actions.cancelFiles, actions.retryFiles,
-                    Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 4.dp))
+                    Modifier.padding(start = 20.dp, top = 18.dp, end = 20.dp, bottom = 6.dp))
             }
         }
         Note(phone, sending, isShort = transfer != null)
@@ -83,46 +86,56 @@ fun HomeScreen(phone: PhoneState, sending: Sending, transfer: Transfer?, actions
 
 @Composable
 private fun Status(phone: PhoneState, actions: Actions) {
-    val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
-    Surface(Modifier.padding(top = 8.dp).fillMaxWidth(), shape = MaterialTheme.shapes.large, color = colors.surfaceContainer) {
-        Column {
-            Column(Modifier.padding(16.dp)) {
-                // Read out by TalkBack when it changes.
-                Row(
-                    Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    MacPicture(phone.isConnected, width = if (isTextLarge) 72.dp else 104.dp)
-                    Column(Modifier.weight(1f)) {
-                        Text(phone.status, color = colors.onSurface, style = type.titleLarge)
-                        phone.statusDetail?.let {
-                            Text(it, Modifier.padding(top = 2.dp), color = colors.onSurfaceVariant, style = type.bodyMedium)
-                        }
-                    }
-                }
-                if (!phone.hasAccess) {
-                    MainButton("Turn on", Modifier.padding(top = 16.dp).fillMaxWidth()) { actions.fix(Step.ACCESS) }
-                }
+    // Older versions of Relay on the Mac don't have them.
+    val hasControls = phone.isConnected && phone.mac?.hasControls == true
+    Hero(Modifier.padding(top = 6.dp), isLit = phone.isConnected, lightX = 0.85f, lightY = 0.68f, reach = 270.dp) {
+        // Read out by TalkBack when it changes.
+        Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+            Text(
+                phone.status, Modifier.padding(start = 22.dp, top = 20.dp, end = 14.dp),
+                style = if (phone.isConnected) type.displaySmall else type.headlineMedium)
+            if (isTextLarge) {
+                StatusDetail(phone, Modifier.padding(end = 22.dp))
+                Mac(phone.isConnected, 190.dp, Modifier.align(Alignment.End))
+            } else Row {
+                StatusDetail(phone, Modifier.weight(1f))
+                val width = minOf(244.dp, LocalConfiguration.current.screenWidthDp.dp * 0.58f)
+                Mac(phone.isConnected, width, Modifier.padding(top = 6.dp))
             }
-            // Older versions of Relay on the Mac don't have them.
-            if (phone.isConnected && phone.mac?.hasControls == true) ControlsRow { actions.show(Place.CONTROLS) }
+        }
+        if (hasControls) ControlsRow { actions.show(Place.CONTROLS) }
+        if (!phone.hasAccess) {
+            MainButton("Turn on", Modifier.padding(10.dp).fillMaxWidth(), isOnHero = true) { actions.fix(Step.ACCESS) }
         }
     }
 }
 
 @Composable
-private fun ControlsRow(open: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Line()
+private fun StatusDetail(phone: PhoneState, modifier: Modifier) = Text(
+    phone.statusDetail.orEmpty(), modifier.padding(start = 22.dp, top = 6.dp, bottom = 14.dp), color = CreamSoft,
+    style = MaterialTheme.typography.bodyMedium)
+
+/** Large enough that the card cuts off its side. */
+@Composable
+private fun Mac(isConnected: Boolean, width: Dp, modifier: Modifier) = Box(modifier.width(width - 36.dp)) {
+    MacPicture(isConnected, Modifier.wrapContentWidth(Alignment.Start, unbounded = true), width)
+}
+
+@Composable
+private fun ControlsRow(open: () -> Unit) = Surface(
+    open, Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp).fillMaxWidth().semantics { role = Role.Button },
+    shape = RoundedCornerShape(26.dp), color = NightRaised, contentColor = Cream,
+) {
     Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).heightIn(min = 52.dp)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Icon(painterResource(R.drawable.ic_play_pause), contentDescription = null, Modifier.size(24.dp), tint = colors.primary)
-        Text("Mac controls", Modifier.weight(1f), color = colors.onSurface, style = MaterialTheme.typography.bodyLarge)
-        Icon(painterResource(R.drawable.ic_next), contentDescription = null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+        Spot(R.drawable.ic_play_pause, color = Cream, tint = Night)
+        Text("Mac controls", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Icon(
+            painterResource(R.drawable.ic_next), contentDescription = null, Modifier.padding(end = 6.dp).size(22.dp),
+            tint = NightSoft)
     }
 }
 
@@ -139,9 +152,10 @@ private val PhoneState.statusDetail get() = when {
 private fun QuickActions(phone: PhoneState, sending: Sending, actions: Actions) {
     val canSendFiles = phone.isConnected && !phone.isAway
     val isRinging = phone.mac?.isRinging == true
+    val ringing = MaterialTheme.colorScheme.run { onBackground to background }.takeIf { isRinging }
     val tiles = listOf<@Composable (Modifier) -> Unit>(
-        { Tile("Send photos", R.drawable.ic_photos, canSendFiles, it, onClick = actions.sendPhotos) },
-        { Tile("Send files", R.drawable.ic_file, canSendFiles, it, onClick = actions.sendFiles) },
+        { Tile("Send photos", R.drawable.ic_photos, canSendFiles, it, Moon to Night, onClick = actions.sendPhotos) },
+        { Tile("Send files", R.drawable.ic_file, canSendFiles, it, Brand to Color.White, onClick = actions.sendFiles) },
         { Tile("Scan document", R.drawable.ic_document, canSendFiles, it, onClick = actions.scanDocument) },
         // Useful without the Mac too, because it shows what the code says.
         { Tile("Scan QR code", R.drawable.ic_qr, true, it, onClick = actions.scanCode) },
@@ -154,36 +168,38 @@ private fun QuickActions(phone: PhoneState, sending: Sending, actions: Actions) 
             Tile(
                 if (isRinging) "Stop ringing" else "Ring Mac", if (isRinging) R.drawable.ic_stop else R.drawable.ic_ring,
                 // Older versions of Relay on the Mac can't ring.
-                phone.isConnected && phone.mac?.canRing == true, it, isMain = isRinging) { actions.ringMac(!isRinging) }
+                phone.isConnected && phone.mac?.canRing == true, it, ringing) { actions.ringMac(!isRinging) }
         },
     )
-    Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         tiles.chunked(2).forEach { row ->
-            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { tile -> tile(Modifier.weight(1f).fillMaxHeight()) }
             }
         }
     }
 }
 
-/** Grey, except for the one that has to stand out. */
+/** In its own [paint], a background and what's on it, for the ones that stand out. They're as quiet as the rest while off. */
 @Composable
 private fun Tile(
-    title: String, icon: Int, isEnabled: Boolean, modifier: Modifier, isMain: Boolean = false, onClick: () -> Unit,
+    title: String, icon: Int, isEnabled: Boolean, modifier: Modifier, paint: Pair<Color, Color>? = null, onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val faded = colors.onSurface.copy(alpha = 0.38f)
+    val (back, front) = when {
+        !isEnabled -> colors.surfaceContainer to colors.onSurface.copy(alpha = 0.4f)
+        else -> paint ?: (colors.surfaceContainer to colors.onSurface)
+    }
     Surface(
-        onClick = onClick, enabled = isEnabled, modifier = modifier.heightIn(min = 84.dp).semantics { role = Role.Button },
-        shape = MaterialTheme.shapes.large, color = if (isMain) Brand else colors.surfaceContainer,
+        onClick = onClick, enabled = isEnabled, modifier = modifier.heightIn(min = 92.dp).semantics { role = Role.Button },
+        shape = MaterialTheme.shapes.large, color = back,
     ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Icon(
-                painterResource(icon), contentDescription = null, Modifier.size(24.dp),
-                tint = if (!isEnabled) faded else if (isMain) Color.White else colors.primary)
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Spot(
+                icon, color = if (isEnabled && paint != null) front.copy(alpha = 0.16f) else colors.surfaceContainerHighest,
+                tint = front)
             Text(
-                title, Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodyLarge,
-                color = if (!isEnabled) faded else if (isMain) Color.White else colors.onSurface)
+                title, Modifier.padding(start = 4.dp, top = 8.dp), color = front, style = MaterialTheme.typography.titleSmall)
         }
     }
 }
@@ -202,13 +218,13 @@ private fun Note(phone: PhoneState, sending: Sending, isShort: Boolean) {
         Sending.Nothing -> when {
             !phone.isConnected || isShort -> null
             phone.isAway -> Outbox.HOME_ONLY
-            !phone.hasCallControl -> "To control calls from your Mac, connect a USB cable once and click Allow calls there."
+            !phone.hasCallControl -> "To control calls from your Mac, plug this phone into it once with a USB cable."
             else -> null
         }
     }
     // Always there, because TalkBack only notices changes inside something it already knows.
     Row(
-        Modifier.fillMaxWidth().padding(top = if (message == null) 0.dp else 12.dp)
+        Modifier.fillMaxWidth().padding(top = if (message == null) 0.dp else 14.dp).padding(horizontal = 4.dp)
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -233,7 +249,7 @@ private fun NothingYet() {
         Modifier.fillMaxWidth().padding(vertical = 24.dp).semantics(mergeDescendants = true) {},
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("Nothing sent yet", color = colors.onBackground, style = MaterialTheme.typography.titleSmall)
+        Text("Nothing sent yet", color = colors.onBackground, style = MaterialTheme.typography.titleLarge)
         Text(
             "What you send and receive shows up here.", Modifier.padding(top = 4.dp), color = colors.onSurfaceVariant,
             textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
@@ -243,17 +259,18 @@ private fun NothingYet() {
 @Composable
 private fun RecentList(items: List<Recent.Item>, actions: Actions) {
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-        Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        Row(Modifier.heightIn(min = 52.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "Recent", Modifier.weight(1f).semantics { heading() },
-                color = colors.onBackground, style = MaterialTheme.typography.titleSmall)
-            // Moved so that the word itself lines up with the edge of the page.
-            TextButton(onClick = actions.clearRecent, Modifier.offset(x = 12.dp).semantics { contentDescription = "Clear recent" }) {
+                color = colors.onBackground, style = MaterialTheme.typography.titleLarge)
+            TextButton(onClick = actions.clearRecent, Modifier.semantics { contentDescription = "Clear recent" }) {
                 Text("Clear", color = colors.onSurfaceVariant)
             }
         }
-        items.forEach { RecentRow(it, actions.openRecent) }
+        Surface(shape = MaterialTheme.shapes.large, color = colors.surfaceContainer) {
+            Column(Modifier.padding(vertical = 6.dp)) { items.forEach { RecentRow(it, actions.openRecent) } }
+        }
     }
 }
 
@@ -271,18 +288,18 @@ private fun RecentRow(item: Recent.Item, open: (Recent.Item) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val canOpen = item.place != null
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp)
+        Modifier.fillMaxWidth().heightIn(min = 60.dp)
             .then(
                 if (canOpen) Modifier.clickable(onClickLabel = "Open", role = Role.Button) { open(item) }
                 else Modifier.semantics(mergeDescendants = true) {})
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Icon(painterResource(item.icon), contentDescription = null, Modifier.size(22.dp), tint = colors.onSurfaceVariant)
+        Spot(item.icon)
         Column(Modifier.weight(1f)) {
             Text(
                 item.file ?: "Copied text", color = colors.onBackground, maxLines = 1,
-                overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodyLarge)
+                overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.titleSmall)
             Text(
                 "${if (item.isFromMac) "Received" else "Sent"} · ${item.shortTime(LocalContext.current)}",
                 color = colors.onSurfaceVariant, maxLines = 1, style = MaterialTheme.typography.bodyMedium)

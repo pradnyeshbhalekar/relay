@@ -211,19 +211,52 @@ final class NotificationMonitor {
     }
 
     /// Contains the name or number, and stays in Notification Center until cleared.
-    static func showMissedCall(from caller: String?) {
+    static func showMissedCall(from caller: String?) { showCall("Missed call", with: caller ?? "Unknown caller") }
+
+    static func showCallOver(_ end: PhoneMonitor.CallEnd, with person: String?) {
+        showCall(end == .ended ? "Call ended" : "Call not answered", with: person ?? "Unknown number")
+    }
+
+    private static let cable = "cable"
+
+    /// Each one replaces the one before.
+    static func showCable(_ notice: CableSetup.Notice) {
         let content = UNMutableNotificationContent()
-        content.title = "Missed call"
-        content.body = caller ?? "Unknown caller"
-        content.sound = .default
-        Task {
-            try? await UNUserNotificationCenter.current().add(
-                UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        switch notice {
+        case .plugIn:
+            content.title = "Plug in your phone"
+            content.body = "Use a USB cable for a moment, with USB debugging on. Relay does the rest."
+        case .allowOnPhone:
+            content.title = "Tap Allow on your phone"
+            content.body = "Unlock it, and choose to always allow this Mac. Relay does the rest."
+        case .done(let needsRestart):
+            content.title = "Your phone is ready"
+            content.body = needsRestart
+                ? "To see hidden login codes too, restart it once. Leave it plugged in until then."
+                : "You can unplug it now."
+        case .failed(let problem):
+            content.title = "Setting up your phone didn't work"
+            content.body = problem.message
         }
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: cable, content: content, trigger: nil)
+        Task { try? await UNUserNotificationCenter.current().add(request) }
+    }
+
+    static func clearCable() {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [cable])
+    }
+
+    private static func showCall(_ title: String, with person: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = person
+        content.sound = .default
+        show(content)
     }
 
     static func showHidden(_ item: PhoneNotification) {
-        showOnMac(item, body: "Android hid a login code. To see codes here, use Allow hidden codes in Relay's settings.")
+        showOnMac(item, body: "Android hid a login code. To see codes here, plug in your phone. Relay does the rest.")
     }
 
     static func showOnMac(_ item: PhoneNotification) { showOnMac(item, body: item.text) }

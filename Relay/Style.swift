@@ -42,6 +42,30 @@ struct Avatar: View {
     }
 }
 
+/// What's behind the window, blurred. macOS makes it solid if Reduce transparency is on.
+struct FrostedGlass: NSViewRepresentable {
+    static let savedKey = "blursBackground"
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = Glass()
+        // The one that's easiest to read on.
+        view.material = .underWindowBackground
+        view.blendingMode = .behindWindow
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+
+    private final class Glass: NSVisualEffectView {
+        /// The bar at the top would otherwise stay solid on pages that don't scroll.
+        override func viewWillMove(toWindow new: NSWindow?) {
+            super.viewWillMove(toWindow: new)
+            window?.titlebarAppearsTransparent = false
+            new?.titlebarAppearsTransparent = true
+        }
+    }
+}
+
 struct FadingButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 

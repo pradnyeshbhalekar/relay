@@ -2,9 +2,6 @@ package local.relay.companion
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 
 /** The pages you can open. Setup shows up by itself while the phone isn't paired. */
@@ -116,10 +113,6 @@ fun App(
 
     if (code != null) CodeSheet(code, phone.isConnected, actions)
     if (message != null) {
-        AlertDialog(
-            onDismissRequest = actions.closeMessage,
-            confirmButton = { TextButton(onClick = actions.closeMessage) { Text("OK") } },
-            text = { Text(message) },
-        )
+        Ask(null, message, "OK", dismiss = null, actions.closeMessage, actions.closeMessage)
     }
 }

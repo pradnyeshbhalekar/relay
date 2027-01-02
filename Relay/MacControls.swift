@@ -59,6 +59,9 @@ final class MacControls {
         case .previous: Self.send(.previous)
         case .volume(let level): Speakers.setVolume(level)
         case .mute(let isOn): Speakers.setMuted(isOn)
+        // The same steps as the volume keys.
+        case .louder: Speakers.volume.map { Speakers.setVolume($0 + 6) } ?? false
+        case .quieter: Speakers.volume.map { Speakers.setVolume($0 - 6) } ?? false
         case .lock: Self.lock()
         }
         guard worked else { return .commandFailed }
@@ -92,11 +95,9 @@ final class MacControls {
     struct Playing: Decodable, Sendable { var title, artist: String?; var isPlaying: Bool? }
 
     /// macOS only tells its own programs what's playing, and osascript is one.
-    @concurrent
-    nonisolated static func nowPlaying() async -> Playing {
-        let script = """
-            function run() {
-              $.NSBundle.bundleWithPath('/System/Library/PrivateFrameworks/MediaRemote.framework/').load;
+    nonisolated static let playingScript = """
+            $.NSBundle.bundleWithPath('/System/Library/PrivateFrameworks/MediaRemote.framework/').load;
+            function playing() {
               const request = $.NSClassFromString('MRNowPlayingRequest'), item = request.localNowPlayingItem;
               if (!item || item.isNil()) return '{}';
               const info = item.nowPlayingInfo;
@@ -107,9 +108,12 @@ final class MacControls {
               return JSON.stringify({ title: text('Title'), artist: text('Artist'), isPlaying: !!request.localIsPlaying });
             }
             """
+
+    @concurrent
+    nonisolated static func nowPlaying() async -> Playing {
         let process = Process(), output = Pipe()
         process.executableURL = URL(filePath: "/usr/bin/osascript")
-        process.arguments = ["-l", "JavaScript", "-e", script]
+        process.arguments = ["-l", "JavaScript", "-e", playingScript + "\nfunction run() { return playing(); }"]
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         guard (try? process.run()) != nil else { return Playing() }
@@ -133,7 +137,7 @@ final class MacControls {
 
 /// The sound output macOS uses right now.
 enum Speakers {
-    private static var device: AudioDeviceID? {
+    static var device: AudioDeviceID? {
         var device = AudioDeviceID(0), size = UInt32(MemoryLayout<AudioDeviceID>.size)
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal,

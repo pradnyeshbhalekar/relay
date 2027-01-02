@@ -22,7 +22,7 @@ Or build it in Terminal from this folder:
 To keep it, quit Relay, then drag `Relay.app` from `build/Build/Products/Release` to Applications.
 
 If you build Relay often, `scripts/install-mac.sh` does that, and keeps a backup in `build/backup`. macOS asks for permissions such as the microphone again after each build, unless Relay is always signed with the same certificate. The script uses one called **Relay Local Signing** if your keychain has it. To make one, open Keychain Access, choose **Certificate Assistant > Create a Certificate**, and pick **Code Signing** as the type.
-Then turn on **Open at login** in Relay's settings (**Cmd+,**), so it can ring after a restart.
+Then turn on **Open at login** in Relay's settings (**Cmd+,**), so it can ring after a restart. **Blurred background** there gives the window a frosted glass look.
 
 ## Set up the companion app
 
@@ -35,8 +35,10 @@ Everything goes through the app in the `companion` folder. Build it with JDK 17,
 1. On the phone, open **Relay** and follow the steps. Texts, and links and Ring my phone, can be skipped and turned on later in Relay's settings.
 2. On the Mac, click **Pair phone** in Relay. Allow local network access if macOS asks.
 3. On the phone, tap **Scan the code** and point it at the code on the Mac.
-4. If the Mac shows **Allow calls**, click it while the cable is still connected. Android has no switch for call control, so this needs a cable once. It lasts until you uninstall the phone app.
-5. Unplug the cable. You can also turn off USB debugging until you next update the phone app.
+4. Leave the cable connected until the Mac says **Your phone is ready**. Android has no switch for call control, so Relay turns it on over the cable. It lasts until you uninstall the phone app.
+5. Unplug the cable. Leave USB debugging on, so Relay can set itself up again when you plug the phone in.
+
+After that, Relay asks for the cable when it needs it, such as after the phone restarts. Plug the phone in and wait for **Your phone is ready**. There's nothing to click, except **Allow** on the phone the first time. Relay first checks that it's your paired phone. Both have to be on the same Wi-Fi.
 
 To reply, hover over a notification, click **Reply**, type and press **Send**.
 
@@ -49,7 +51,7 @@ To reply, hover over a notification, click **Reply**, type and press **Send**.
 - The code scanner is part of Google Play services. Android may take a minute to download it the first time.
 - The Mac finds the phone with Bonjour, or at its last address if the network blocks that. Networks that keep devices apart, such as many guest and office ones, won't work. Use the phone's hotspot there.
 - If the Mac's firewall is on, allow incoming connections for Relay to pair.
-- **Allow calls** turns on "manage ongoing calls" for the companion app, because Android has no switch for it. To undo it, run `adb shell appops set local.relay.companion MANAGE_ONGOING_CALLS default` or uninstall the app.
+- Plugging in the phone turns on "manage ongoing calls" for the companion app, because Android has no switch for it. To undo it, run `adb shell appops set local.relay.companion MANAGE_ONGOING_CALLS default` or uninstall the app.
 
 ## Texts
 
@@ -64,7 +66,7 @@ To reply, hover over a notification, click **Reply**, type and press **Send**.
 
 - When a text with a login code arrives, the Mac shows the code in a notification. Click it to copy. The code also stays in the menu and on **Home** for 10 minutes.
 - For this, the phone sends its latest 50 texts to the Mac whenever they change, not only while **Messages** is open. To stop that, turn off **Show login codes from texts** in Relay's settings.
-- Android 15 and later hide codes in notifications from apps like Relay, and Android 17 holds back some specially formatted texts for three hours. To see codes in notifications anyway, connect a USB cable, click **Allow hidden codes** in Relay's settings, then restart the phone. These are undocumented Android settings, so an update may remove them.
+- Android 15 and later hide codes in notifications from apps like Relay, and Android 17 holds back some specially formatted texts for three hours. While **Show login codes from texts** is on, plugging in the phone also lets Relay read those. Restart the phone once after that. These are undocumented Android settings, so an update may remove them.
 - That lets Relay on the phone read every notification Android marks as sensitive, and texts with codes right away. It still only sends notifications from the apps you chose. To undo it, run `adb shell appops set local.relay.companion RECEIVE_SENSITIVE_NOTIFICATIONS default`, and the same with `READ_OTP_SMS`.
 
 ## Battery, Ring phone and links
@@ -89,7 +91,7 @@ These need the companion app.
 
 These need the companion app too. Nothing is shared until you ask for it, unless you turn on **Copy to phone automatically**.
 
-- **Copy to phone** puts the text you copied on the Mac on the phone's clipboard. Passwords marked as private by a password manager are hidden in Android's preview.
+- **Copy to phone** puts the text or photo you copied on the Mac on the phone's clipboard, ready to paste. A photo is also saved in the phone's Downloads. Copied files only go to Downloads. Passwords marked as private by a password manager are hidden in Android's preview.
 - **Copy to phone automatically** sends any text you copy while the phone is connected. It's off until you turn it on. If macOS asks, always allow Relay to paste from other apps. It skips copied files and images, and anything a password manager marks as private. Passwords copied from other places, such as a web page or a note, are sent.
 - To copy text to the Mac, select it on the phone and choose **Copy to Mac**, which may be under the three dots. Sharing text and choosing **Send to Mac** does the same.
 - To copy text to the Mac from any app, copy it, open Quick Settings and tap **Send to Mac**. Add that button once in the phone app's settings. It only reads the clipboard when you tap it.
@@ -118,7 +120,7 @@ Take a screenshot on the phone and it appears in the corner of the Mac's screen 
 
 Turn on **Copy from phone automatically** under **Clipboard** in Relay's settings on the Mac. It's off at first.
 
-- Android only lets adb's own account notice copies, so Relay starts a small helper on the phone, like the one for call sound. After each phone restart, connect a USB cable or turn on **Wireless debugging** once.
+- Android only lets adb's own account notice copies, so Relay starts a small helper on the phone, like the one for call sound. After each phone restart, Relay asks you to plug in the phone once. Wireless debugging works too.
 - What the phone marks as sensitive, such as passwords from a password manager, is never sent. Apps have to mark it, so one that doesn't will have its text copied too.
 - The helper only watches while the Mac is connected.
 
@@ -150,9 +152,13 @@ Turn on **Use phone as touchpad** in Relay's settings on the Mac, and allow Rela
 
 Turn on **Talk on this Mac** in the settings, under the dialer, or in the call window while it rings, to use the Mac's microphone and speakers. The call moves as soon as it's picked up, because Android doesn't hand over the sound before that. It applies to every call you dial or accept on the Mac until you turn it off, but not to calls you answer on the phone.
 
+While a call you dialed on the Mac goes out, the Mac plays a ringing tone. It's Relay's own, so a busy line or a recorded message is only heard on the phone.
+
+When a call you dialed or talked on here is over, a notification says **Call ended**, or **Call not answered** if nobody picked up. It can't tell whether they declined, were busy or didn't answer.
+
 During a call, **Move call to this Mac** and **Move back to phone** switch between them.
 
-- Android only allows this through adb. After each phone restart, connect a USB cable or turn on Wireless debugging the first time you use it. Relay does the rest. For Wireless debugging, this Mac must have been paired with it once: turn it on, tap **Pair device with pairing code**, and run `adb pair IP:PORT`.
+- Android only allows this through adb. After each phone restart, Relay asks you to plug in the phone once. Or turn on Wireless debugging instead. For Wireless debugging, this Mac must have been paired with it once: turn it on, tap **Pair device with pairing code**, and run `adb pair IP:PORT`.
 - It depends on the phone. It was made for a Pixel 10a with Android 17, and may stop working after an Android update.
 - Relay starts a small helper on the phone under adb's account. It only listens inside the phone, and only to Relay. It runs until the phone restarts. To stop it sooner, run `adb shell 'kill $(pidof relay-audio)'`.
 - The sound goes over the same encrypted link as everything else, and isn't recorded or saved.
@@ -171,6 +177,10 @@ Relay can reach the phone over the internet when it isn't on the same network. N
 - The server runs on Cloudflare's free plan, which has a daily limit. When it's used up, this stops until the next day. The home network isn't affected.
 
 To run your own: in `server`, run `npm install`, `npx wrangler login` and `npm run deploy`. Then run `defaults write local.relay.Relay onlineServer wss://YOUR-ADDRESS/v1/link` and reopen Relay. `npm run dev` with `npm test` tries it on this Mac.
+
+## The website
+
+It's in `website/`, made with React, Tailwind and Vite. Run `npm install`, then `npm run dev` to work on it, or `npm run build` to make `website/dist`, which any web host can serve. The download links go in `website/src/downloads.ts`.
 
 ## Good to know
 
@@ -201,6 +211,7 @@ To run your own: in `server`, run `npm install`, `npx wrangler login` and `npm r
 ## Files
 
 - `Relay/Phone.swift`: call states, number checks and error messages
+- `Relay/CableSetup.swift`: does what needs a cable when the phone is plugged in, and asks for it
 - `Relay/PhoneSetup.swift`: the steps that need adb
 - `Relay/MacSound.swift`: call audio on the Mac
 - `Relay/MacControls.swift`: what plays on this Mac, its volume, and locking it
@@ -211,6 +222,8 @@ To run your own: in `server`, run `npm install`, `npx wrangler login` and `npm r
 - `Relay/PhoneCopies.swift`: text copied on the phone
 - `Relay/PhoneMusic.swift`: what plays on the phone
 - `Relay/MacRinger.swift`: rings this Mac when the phone asks
+- `Relay/PlayingWatch.swift` and `companion/.../MacCard.kt`: what this Mac plays, in the phone's notifications
+- `Relay/Ringback.swift`: the tone while a call goes out
 - `Relay/MacDetails.swift`: the Mac's name and battery, for the phone
 - `Relay/PhoneNotification.swift`: a notification from the phone
 - `Relay/NotificationMonitor.swift`: finds new notifications and shows them on the Mac
@@ -230,6 +243,7 @@ To run your own: in `server`, run `npm install`, `npx wrangler login` and `npm r
 - `Relay/MenuView.swift`: the menu bar menu
 - `Relay/PhoneControls.swift` and `Relay/Style.swift`: parts used in both
 - `Relay/Replies.swift`: replies typed in the window
+- `Relay/Copied.swift`: what's on the Mac's clipboard: text, a photo or files
 - `Relay/Sending.swift`: sending files, the clipboard and links
 - `Relay/RelayApp.swift`: app startup and menu bar icon
 - `Relay/CallWindow.swift`: the call window and ringtone

@@ -1,14 +1,18 @@
 package local.relay.companion
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -24,12 +28,13 @@ import androidx.compose.ui.unit.dp
 /** The first thing you see after installing. */
 @Composable
 fun WelcomeScreen(start: () -> Unit) = Page {
-    Spacer(Modifier.height(24.dp))
-    Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Image(painterResource(R.drawable.logo), contentDescription = null, Modifier.size(147.dp, 87.dp))
+    Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+        PictureCard(Modifier.padding(top = 4.dp), height = 300.dp) {
+            Image(painterResource(R.drawable.logo_on_dark), contentDescription = null, Modifier.size(150.dp, 89.dp))
+        }
         Headline(
             "Welcome to Relay", "Your phone's calls, texts, notifications and files, on your Mac.",
-            Modifier.padding(top = 32.dp))
+            Modifier.padding(top = 28.dp))
     }
     Column(Modifier.fillMaxWidth()) {
         MainButton("Get started", Modifier.fillMaxWidth(), onClick = start)
@@ -42,10 +47,10 @@ fun WelcomeScreen(start: () -> Unit) = Page {
 fun SetupScreen(phone: PhoneState, actions: Actions) = Page {
     val step = phone.step
     val colors = MaterialTheme.colorScheme
-    StepCount(step)
-    Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(painterResource(step.icon), contentDescription = null, Modifier.size(56.dp), tint = Brand)
-        Headline(step.title, step.reason, Modifier.padding(top = 24.dp))
+    Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+        StepCount(step)
+        IconCard(step.icon)
+        Headline(step.title, step.reason, Modifier.padding(top = 28.dp))
     }
     Column(Modifier.fillMaxWidth()) {
         MainButton(step.action, Modifier.fillMaxWidth()) { actions.fix(step) }
@@ -61,7 +66,19 @@ fun SetupScreen(phone: PhoneState, actions: Actions) = Page {
 }
 
 @Composable
-fun StepCount(step: Step) = Text(
-    "Step ${step.ordinal + 1} of ${Step.entries.size}",
-    Modifier.padding(top = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
-    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+fun StepCount(step: Step) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            "Step ${step.ordinal + 1} of ${Step.entries.size}",
+            Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+            color = colors.onBackground, style = MaterialTheme.typography.titleSmall)
+        Step.entries.forEach {
+            val color = if (it == step) Moon else colors.onBackground.copy(alpha = if (it < step) 1f else 0.18f)
+            Box(Modifier.size(if (it == step) 24.dp else 8.dp, 8.dp).background(color, CircleShape))
+        }
+    }
+}

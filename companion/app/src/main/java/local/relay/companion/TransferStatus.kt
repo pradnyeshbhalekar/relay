@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -18,7 +17,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -70,13 +69,12 @@ fun TransferStatus(transfer: Transfer, cancel: () -> Unit, retry: () -> Unit, mo
         ) {
             if (end != null && !end.isCancelled) {
                 val isFine = end.problem == null
-                Icon(
-                    painterResource(if (isFine) R.drawable.ic_check else R.drawable.ic_attention), null,
-                    Modifier.size(24.dp), tint = if (isFine) colors.primary else colors.error)
+                if (isFine) Spot(R.drawable.ic_check, color = Brand, tint = Color.White)
+                else Spot(R.drawable.ic_attention, color = Moon, tint = Night)
             }
             Column(Modifier.weight(1f)) {
                 Text(
-                    transferTitle(transfer), color = colors.onSurface, style = type.bodyLarge,
+                    transferTitle(transfer), color = colors.onSurface, style = type.titleSmall,
                     maxLines = if (end == null) 1 else 3, overflow = TextOverflow.MiddleEllipsis)
                 if (end != null) Text(end.detail, color = colors.onSurfaceVariant, style = type.bodyMedium)
             }
@@ -108,7 +106,7 @@ fun TransferStatus(transfer: Transfer, cancel: () -> Unit, retry: () -> Unit, mo
 @Composable
 private fun Bar(progress: Float?) {
     val colors = MaterialTheme.colorScheme
-    val place = Modifier.padding(top = 12.dp).fillMaxWidth()
+    val place = Modifier.padding(top = 14.dp).fillMaxWidth().height(8.dp)
     if (progress == null) {
         LinearProgressIndicator(place, color = Brand, trackColor = colors.surfaceContainerHighest)
     } else {

@@ -12,6 +12,8 @@ data class MacInfo(
     val isRinging: Boolean,
     /** Whether this phone can play, pause and lock it. */
     val hasControls: Boolean = false,
+    /** Whether it says what it plays for the card in the notifications. */
+    val hasCard: Boolean = false,
     /** Whether this phone can be its touchpad. Null if it has an older version of Relay. */
     val touchpad: Touchpad? = null,
 ) {
@@ -29,6 +31,7 @@ data class MacInfo(
             canRing = message.optBoolean("canRing"),
             isRinging = message.optBoolean("ringing"),
             hasControls = message.optBoolean("controls"),
+            hasCard = message.optBoolean("card"),
             touchpad = when (message.optString("touchpad")) {
                 "on" -> Touchpad.ON
                 "off" -> Touchpad.OFF

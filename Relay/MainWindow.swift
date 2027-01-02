@@ -31,6 +31,7 @@ struct MainWindow: View {
     let showCall: () -> Void
     let showPairing: () -> Void
     @AppStorage(Page.savedKey) private var page = Page.home
+    @AppStorage(FrostedGlass.savedKey) private var isBlurred = false
     /// Kept here so it survives a look at another page.
     @State private var number = ""
 
@@ -48,6 +49,9 @@ struct MainWindow: View {
             detail
                 // The zero stops tall pages from growing past the window and pushing the sidebar out of it.
                 .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                // Lists and forms would otherwise cover the glass.
+                .scrollContentBackground(isBlurred ? .hidden : .automatic)
+                .background { if isBlurred { FrostedGlass().ignoresSafeArea() } }
                 .navigationTitle(page.rawValue)
         }
         .frame(minWidth: 780, minHeight: 540)

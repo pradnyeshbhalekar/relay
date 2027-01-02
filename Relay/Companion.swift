@@ -134,8 +134,6 @@ final class Companion {
             }
         }
     }
-    private(set) var isAllowingCalls = false
-    private(set) var setupError: RelayError?
     /// Nil while disconnected, or if the phone doesn't let Relay control calls.
     private(set) var calls: [PhoneCall]?
     /// Nil when there is no call.
@@ -178,9 +176,11 @@ final class Companion {
     /// The phone wants this Mac to start or stop ringing. Returns the reason if it can't.
     @ObservationIgnored var onRingMac: (_ isOn: Bool) -> RelayError? = { _ in .commandFailed }
     @ObservationIgnored var onDisconnected: () -> Void = {}
-    enum MacControl: Equatable { case playPause, next, previous, lock, volume(Int), mute(Bool) }
+    enum MacControl: Equatable { case playPause, next, previous, lock, louder, quieter, volume(Int), mute(Bool) }
     /// The phone started or stopped showing the controls for this Mac.
     @ObservationIgnored var onMacWatch: (_ isOn: Bool) -> Void = { _ in }
+    /// The phone wants to know what plays, even while the controls aren't on its screen.
+    @ObservationIgnored var onMacCard: (_ isOn: Bool) -> Void = { _ in }
     @ObservationIgnored var onMacControl: (MacControl) -> RelayError? = { _ in .commandFailed }
     /// A file this Mac asked for is in Downloads, or nil if it isn't coming.
     @ObservationIgnored var onFetched: (_ fetch: String, URL?) -> Void = { _, _ in }
@@ -289,22 +289,16 @@ final class Companion {
         }
     }
 
-    /// Needs the phone on a USB cable, once.
-    func allowCalls() {
-        guard !isAllowingCalls else { return }
-        isAllowingCalls = true
-        setupError = nil
-        Task {
-            do {
-                try await PhoneSetup.allowCalls()
-                // The phone looks again at what it may do when the Mac connects.
-                disconnect()
-                connect()
-            } catch {
-                setupError = error as? RelayError ?? .commandFailed
-            }
-            isAllowingCalls = false
-        }
+    /// The phone looks again at what it may do when the Mac connects.
+    func reconnect() {
+        disconnect()
+        connect()
+    }
+
+    /// Where the phone is on this network.
+    var phoneAddress: String? {
+        guard !isAway, let host = connection?.remoteHost else { return nil }
+        return String(host.prefix { $0 != "%" }.replacing("::ffff:", with: ""))
     }
 
     /// Switches to a newly paired phone.
@@ -315,7 +309,6 @@ final class Companion {
         pairing = new
         phoneModel = new.model
         endpoint = nil
-        setupError = nil
         start()
     }
 
@@ -484,7 +477,7 @@ final class Companion {
                 try Task.checkCancellation()
                 sending?.progress = min(Double(size) / Double(max(total, 1)), 1)
             }
-            try await fileRequest("fileEnd", ["file": id, "size": size])
+            try await fileRequest("fileEnd", ["file": id, "size": size, "copy": Copied.isPhoto(url)])
         } catch {
             // The phone then deletes the part it has.
             send(["type": "fileCancel", "file": id])
@@ -584,6 +577,11 @@ final class Companion {
             "type": "macMedia", "volume": media.volume ?? NSNull(), "muted": media.isMuted,
             "title": media.title ?? NSNull(), "artist": media.artist ?? NSNull(), "playing": media.isPlaying ?? NSNull(),
         ])
+    }
+
+    /// The phone keeps one, and only shows it with this title.
+    func sendCover(_ data: Data, of title: String) {
+        send(["type": "macCover", "title": title, "data": data.base64EncodedString()])
     }
 
     func reloadContacts() { send(["type": "contacts"]) }
@@ -931,6 +929,8 @@ final class Companion {
             case ("next", _): .next
             case ("previous", _): .previous
             case ("lock", _): .lock
+            case ("louder", _): .louder
+            case ("quieter", _): .quieter
             case ("volume", .number(let level)): .volume(Int(min(max(level, 0), 100)))
             case ("mute", .isOn(let isOn)): .mute(isOn)
             default: nil
@@ -997,6 +997,7 @@ final class Companion {
         case "touch", "type", "key":
             if !isAway, let touch = message.touch { onTouch(touch) }
         case "macWatch": onMacWatch(message.on == true)
+        case "macCard": onMacCard(message.on == true)
         case "macControl":
             if let id = message.id { confirm(id, error: message.control.map(onMacControl) ?? .commandFailed) }
         case "thumbnail":
@@ -1122,7 +1123,7 @@ final class Companion {
         sentDetails = details
         send([
             "type": "mac", "name": details.name, "battery": details.battery ?? NSNull(),
-            "charging": details.isCharging, "canRing": true, "controls": true, "touchpad": touchpad.rawValue, "ringing": isMacRinging,
+            "charging": details.isCharging, "canRing": true, "controls": true, "card": true, "touchpad": touchpad.rawValue, "ringing": isMacRinging,
             "online": usesAway ? onlineServer()?.absoluteString ?? "" : "",
         ])
     }

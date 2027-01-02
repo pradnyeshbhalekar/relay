@@ -6,11 +6,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,14 +53,9 @@ fun SettingsScreen(phone: PhoneState, actions: Actions) {
         }
     }
     if (isUnpairing) {
-        AlertDialog(
-            onDismissRequest = { isUnpairing = false },
-            text = { Text("Your Mac will disconnect. To connect again, scan a new code on it.") },
-            dismissButton = { TextButton(onClick = { isUnpairing = false }) { Text("Keep paired") } },
-            confirmButton = {
-                TextButton(onClick = { isUnpairing = false; actions.unpair() }) { Text("Unpair") }
-            },
-        )
+        Ask(
+            "Unpair this Mac?", "Your Mac will disconnect. To connect again, scan a new code on it.", "Unpair", "Keep paired",
+            close = { isUnpairing = false }) { isUnpairing = false; actions.unpair() }
     }
 }
 
@@ -74,12 +67,12 @@ private fun About() {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
     }
     Row(
-        Modifier.fillMaxWidth().padding(16.dp).semantics(mergeDescendants = true) {},
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Image(painterResource(R.drawable.logo), contentDescription = null, Modifier.width(44.dp))
+        Image(painterResource(R.drawable.logo), contentDescription = null, Modifier.size(54.dp, 32.dp))
         Column {
-            Text("Relay", color = colors.onSurface, style = MaterialTheme.typography.bodyLarge)
+            Text("Relay", color = colors.onSurface, style = MaterialTheme.typography.titleMedium)
             Text("Version $version", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         }
     }

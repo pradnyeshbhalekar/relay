@@ -3,11 +3,16 @@ import AppKit
 /// Sending things to the phone, for both the window and the menu.
 @MainActor
 enum Sending {
-    static func clipboard(with monitor: PhoneMonitor) {
-        let copied = NSPasteboard.general
-        // Password managers mark what they copy this way.
-        let isSecret = copied.types?.contains(.init("org.nspasteboard.ConcealedType")) == true
-        monitor.copyToPhone(copied.string(forType: .string) ?? "", isSecret: isSecret)
+    /// Text and photos go on the phone's clipboard. Photos and files also go to its Downloads.
+    static func clipboard(with monitor: PhoneMonitor, to companion: Companion) {
+        switch Copied.read() {
+        case .files(let copied): files(copied, to: companion)
+        case .text(let text):
+            // Password managers mark what they copy this way.
+            let isSecret = NSPasteboard.general.types?.contains(.init("org.nspasteboard.ConcealedType")) == true
+            monitor.copyToPhone(text, isSecret: isSecret)
+        case nil: monitor.copyToPhone("", isSecret: false)
+        }
     }
 
     static func copiedLink(with monitor: PhoneMonitor) {

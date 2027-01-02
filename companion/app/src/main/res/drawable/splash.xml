@@ -1,16 +1,20 @@
-<!-- While the app opens: the planet grows and tilts into place, and the moon goes round behind it. The shapes
+<!-- While the app opens: the planet grows and tilts into place, and the moon passes in front of it. The shapes
      are those of icon_shape.xml, and everything ends up where it is there. -->
 <animated-vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt">
     <aapt:attr name="android:drawable">
         <vector android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
             <!-- As large as Android's round mask allows. -->
             <group android:pivotX="54" android:pivotY="54" android:scaleX="1.2" android:scaleY="1.2">
-                <group android:name="moon">
-                    <path android:fillColor="@color/logo_moon" android:pathData="M78.24,47.58C79.36,50.09 78.23,53.02 75.73,54.13C73.23,55.25 70.30,54.12 69.18,51.62C68.07,49.12 69.19,46.19 71.70,45.07C74.20,43.96 77.13,45.08 78.24,47.58Z" />
-                </group>
                 <group android:name="planet" android:pivotX="53.86" android:pivotY="54.12">
                     <path android:fillColor="@color/logo" android:pathData="M65.75,48.83C66.07,49.55 66.32,50.27 66.50,51.01Q61.99,54.41 55.31,57.38Q48.63,60.36 43.08,61.43C42.66,60.81 42.28,60.14 41.96,59.42C39.04,52.85 41.99,45.16 48.56,42.23C55.13,39.31 62.83,42.26 65.75,48.83ZM64.67,61.38C63.35,63.35 61.48,64.99 59.15,66.02C56.83,67.06 54.36,67.36 52.01,67.02Q55.13,65.95 58.46,64.46Q61.79,62.98 64.67,61.38Z" />
                     <path android:fillColor="@color/logo" android:pathData="M39.16,56.49Q38.47,57.04 37.83,57.61Q33.52,61.42 34.18,62.89Q34.83,64.36 40.55,63.71Q47.43,62.93 56.06,59.08Q62.89,56.04 67.56,52.54C68.17,53.83 69.15,54.84 70.31,55.51Q65.18,59.44 57.70,62.76Q48.50,66.86 41.01,67.71Q32.35,68.69 30.49,64.53L30.49,64.53Q28.64,60.36 35.16,54.59Q37.00,52.96 39.22,51.42C38.92,53.07 38.89,54.79 39.16,56.49ZM65.44,44.79C64.36,43.44 63.07,42.32 61.64,41.44Q64.26,40.82 66.71,40.54Q75.37,39.56 77.22,43.72L77.22,43.72Q77.23,43.74 77.24,43.76L77.24,43.76C76.37,43.24 75.40,42.92 74.39,42.81C74.38,42.81 74.37,42.81 74.35,42.81C73.22,42.70 72.05,42.88 70.94,43.37C70.35,43.64 69.81,43.97 69.34,44.37Q68.36,44.41 67.16,44.55Q66.32,44.64 65.44,44.79Z" />
+                    <!-- The part of the ring that the moon covers in the end. -->
+                    <path android:fillColor="@color/logo" android:pathData="M66.34,58.24L67.18,57.70L68.00,57.17L68.79,56.62L69.56,56.07L70.31,55.51L70.61,55.27L70.90,55.05L71.19,54.82L71.47,54.59L71.74,54.36L72.02,54.13L72.29,53.90L72.55,53.67L73.44,52.85L74.24,52.05L74.96,51.26L75.60,50.50L76.14,49.74L76.60,49.01L76.98,48.29L77.27,47.59L77.48,46.90L77.60,46.23L77.63,45.58L77.58,44.95L77.44,44.33L77.22,43.72L76.92,43.15L76.55,42.64L76.11,42.17L75.61,41.76L75.03,41.41L74.38,41.10L73.67,40.85L72.88,40.64L72.02,40.50L71.10,40.40L67.95,44.46L68.69,44.40L69.38,44.36L70.02,44.35L70.60,44.35L71.14,44.38L71.62,44.43L72.05,44.49L72.43,44.59L72.75,44.70L73.03,44.83L73.25,44.99L73.42,45.16L73.54,45.36L73.61,45.58L73.62,45.83L73.59,46.10L73.51,46.39L73.37,46.71L73.19,47.05L72.95,47.42L72.66,47.81L72.33,48.22L71.94,48.66L71.50,49.12L71.01,49.60L70.47,50.11L69.88,50.65L69.79,50.73L69.70,50.81L69.60,50.89L69.51,50.97L69.42,51.05L69.32,51.13L69.23,51.21L69.13,51.29L69.04,51.37L68.94,51.45L68.84,51.53L68.75,51.61L68.65,51.69L68.55,51.77L67.56,52.54L66.88,53.04L66.18,53.53L65.46,54.02L64.71,54.50L63.95,54.98Z" />
+                </group>
+                <group android:name="moon">
+                    <!-- The gap around the moon goes wherever the moon goes. -->
+                    <path android:fillColor="@color/background" android:pathData="M66.89,49.60a6.82,6.82 0 1,0 13.65,0a6.82,6.82 0 1,0 -13.65,0Z" />
+                    <path android:fillColor="@color/logo_moon" android:pathData="M78.24,47.58C79.36,50.09 78.23,53.02 75.73,54.13C73.23,55.25 70.30,54.12 69.18,51.62C68.07,49.12 69.19,46.19 71.70,45.07C74.20,43.96 77.13,45.08 78.24,47.58Z" />
                 </group>
             </group>
         </vector>
@@ -27,7 +31,7 @@
     <target android:name="moon">
         <aapt:attr name="android:animation">
             <set>
-                <objectAnimator android:duration="550" android:interpolator="@android:interpolator/fast_out_slow_in" android:propertyXName="translateX" android:propertyYName="translateY" android:pathData="M-41.38,14.11 C-42.00,12.71 -41.22,10.69 -39.16,8.41 C-37.11,6.13 -33.81,3.61 -29.84,1.28 C-25.87,-1.04 -21.26,-3.14 -16.83,-4.65 C-12.41,-6.16 -8.19,-7.06 -4.94,-7.20 C-1.69,-7.34 0.58,-6.72 1.45,-5.44 C2.33,-4.16 1.82,-2.23 0.00,0.00" />
+                <objectAnimator android:duration="550" android:interpolator="@android:interpolator/fast_out_slow_in" android:propertyXName="translateX" android:propertyYName="translateY" android:pathData="M-44.83,13.00 L-44.58,13.79 L-44.21,14.53 L-43.72,15.20 L-43.12,15.81 L-42.40,16.34 L-41.58,16.81 L-40.66,17.20 L-39.65,17.53 L-38.56,17.78 L-37.38,17.96 L-36.13,18.07 L-34.82,18.10 L-33.44,18.07 L-32.02,17.97 L-30.55,17.80 L-29.05,17.56 L-27.52,17.26 L-25.96,16.90 L-24.40,16.48 L-22.83,16.00 L-21.25,15.47 L-19.69,14.89 L-18.14,14.27 L-16.62,13.59 L-15.12,12.88 L-13.66,12.13 L-12.25,11.35 L-10.88,10.54 L-9.56,9.71 L-8.30,8.85 L-7.11,7.97 L-5.99,7.09 L-4.94,6.19 L-3.97,5.29 L-3.09,4.38 L-2.29,3.48 L-1.58,2.59 L-0.96,1.70 L-0.44,0.84 L0.00,0.00" />
             </set>
         </aapt:attr>
     </target>

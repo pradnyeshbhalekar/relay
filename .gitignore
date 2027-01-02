@@ -10,3 +10,8 @@ __pycache__/
 # The online link
 server/node_modules/
 server/.wrangler/
+
+# The website
+website/node_modules/
+website/dist/
+website/.ssr/

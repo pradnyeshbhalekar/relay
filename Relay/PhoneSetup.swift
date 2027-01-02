@@ -19,21 +19,36 @@ enum PhoneSetup {
         try allow("MANAGE_ONGOING_CALLS")
     }
 
-    /// Android 15 and later replace notifications that have a login code with a placeholder.
+    /// Android 15 and later replace notifications that have a login code with a placeholder. False if already allowed.
     @concurrent
-    static func allowHiddenCodes() async throws {
+    static func allowHiddenCodes() async throws -> Bool {
+        let now = try onCable("appops get local.relay.companion RECEIVE_SENSITIVE_NOTIFICATIONS")
+        if now.contains("RECEIVE_SENSITIVE_NOTIFICATIONS: allow") { return false }
         try allow("RECEIVE_SENSITIVE_NOTIFICATIONS")
         // Android 17 also holds back some texts with codes. Older versions don't have this one.
         do { try allow("READ_OTP_SMS") } catch RelayError.commandFailed {}
+        return true
+    }
+
+    /// Whether the phone on the cable is the one at this address.
+    @concurrent
+    static func isOnCable(address: String) async throws -> Bool {
+        try onCable("ip -o addr").split(whereSeparator: \.isWhitespace)
+            .contains { $0.prefix { $0 != "/" }.lowercased() == address.lowercased() }
     }
 
     private static func allow(_ operation: String) throws {
+        _ = try onCable("appops set local.relay.companion \(operation) allow")
+    }
+
+    private static func onCable(_ command: String) throws -> String {
         // "-d" is the phone on the cable, never one connected over Wi-Fi.
-        let result = try run(["-d", "shell", "appops set local.relay.companion \(operation) allow"])
+        let result = try run(["-d", "shell", command])
         if result.output.contains("unauthorized") { throw RelayError.cableNotAllowed }
         if result.output.contains("no devices") { throw RelayError.cableMissing }
         // "appops" can report an error and still exit normally.
         guard result.status == 0, !result.output.contains("Error") else { throw RelayError.commandFailed }
+        return result.output
     }
 
     /// Starts AudioHelper on the phone, over the cable or else Wireless debugging. It keeps running

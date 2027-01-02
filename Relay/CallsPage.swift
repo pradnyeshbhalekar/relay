@@ -57,8 +57,7 @@ struct CallsPage: View {
             if monitor.hasCall {
                 CurrentCall(monitor: monitor, showCall: showCall)
             } else if monitor.isConnected && companion.calls == nil {
-                AllowCalls(companion: companion)
-                if let error = companion.setupError { ErrorText(error.message) }
+                AllowCalls()
             }
             display
             if let error = monitor.actionError, !error.isAboutSending {

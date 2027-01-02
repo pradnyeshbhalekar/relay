@@ -15,10 +15,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,13 +30,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -52,23 +50,21 @@ fun PairScreen(phone: PhoneState, pairing: PairState, actions: Actions) {
     // Keeps its place while the phone is still being set up.
     val isFirst = !phone.isPaired
     Page {
-        if (isFirst) StepCount(Step.SCAN) else BackBar("Pair with a Mac") { actions.show(Place.SETTINGS) }
-        Column(
-            Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            ScanPicture()
+        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+            if (isFirst) StepCount(Step.SCAN) else {
+                BackBar("Pair with a Mac") { actions.show(Place.SETTINGS) }
+                Spacer(Modifier.height(10.dp))
+            }
+            Hero { ScanPicture(Modifier.align(Alignment.CenterHorizontally).padding(top = 32.dp, bottom = 28.dp)) }
             // Read out by TalkBack when it changes.
             Crossfade(
                 pairing as? PairState.Failed,
-                Modifier.padding(top = 32.dp).semantics(mergeDescendants = false) { liveRegion = LiveRegionMode.Polite },
+                Modifier.padding(top = 24.dp).semantics(mergeDescendants = false) { liveRegion = LiveRegionMode.Polite },
             ) { failed ->
-                if (failed != null) Headline("That didn't work", failed.problem) else Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
+                if (failed != null) Headline("That didn't work", failed.problem) else Column {
                     Headline("Connect your Mac", null)
                     Column(
-                        Modifier.padding(top = 20.dp).widthIn(max = 360.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        Modifier.padding(start = 4.dp, top = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Guide(1, "Put both on the same Wi-Fi.")
                         Guide(2, if (isFirst) "On your Mac, open Relay and click Pair phone."
@@ -81,7 +77,7 @@ fun PairScreen(phone: PhoneState, pairing: PairState, actions: Actions) {
         Column(Modifier.fillMaxWidth()) {
             if (pairing == PairState.Working) {
                 Row(
-                    Modifier.fillMaxWidth().height(52.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                    Modifier.fillMaxWidth().height(58.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
                     horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -110,8 +106,8 @@ private fun Guide(number: Int, text: String) {
         Modifier.semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.background(colors.secondaryContainer, CircleShape).size(if (isTextLarge) 44.dp else 28.dp), Alignment.Center) {
-            Text("$number", color = colors.onSecondaryContainer, style = MaterialTheme.typography.titleSmall)
+        Box(Modifier.background(colors.onBackground, CircleShape).size(if (isTextLarge) 44.dp else 30.dp), Alignment.Center) {
+            Text("$number", color = colors.background, style = MaterialTheme.typography.titleSmall)
         }
         Text(text, Modifier.weight(1f), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
     }
@@ -127,25 +123,22 @@ private fun Paired(finish: () -> Unit) {
     }
     LaunchedEffect(Unit) { delay(1_700); finish() }
     Page {
-        Spacer(Modifier)
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.scale(size.value).background(Brand, CircleShape).size(96.dp), Alignment.Center) {
-                Icon(painterResource(R.drawable.ic_check), contentDescription = null, Modifier.size(56.dp), tint = Color.White)
-            }
+        Column(Modifier.fillMaxWidth()) {
+            Spacer(Modifier.height(52.dp))
+            IconCard(R.drawable.ic_check, size.value)
             Headline(
                 "Paired", "Your phone and your Mac know each other now.",
                 Modifier.padding(top = 28.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite })
         }
-        Spacer(Modifier)
     }
 }
 
 /** The Mac with a code on its screen, and the phone that looks at it. */
 @Composable
-private fun ScanPicture() = Canvas(Modifier.size(264.dp, 176.dp)) {
+private fun ScanPicture(modifier: Modifier) = Canvas(modifier.size(264.dp, 176.dp)) {
     // Drawn on a grid of 264 by 176.
     scale(size.width / 264f, pivot = Offset.Zero) {
-        scale(1.15f, pivot = Offset.Zero) { mac(Color(0xFF2A2C31)) }
+        scale(1.15f, pivot = Offset.Zero) { mac(SolidColor(Color(0xFF2A2C31))) }
         fun box(color: Color, x: Float, y: Float, width: Float, height: Float, corner: Float) =
             drawRoundRect(color, Offset(x, y), Size(width, height), CornerRadius(corner))
         box(Color.White, 76f, 27f, 70f, 70f, 7f)
@@ -156,7 +149,7 @@ private fun ScanPicture() = Canvas(Modifier.size(264.dp, 176.dp)) {
         box(Color(0xFF2A2C31), 181f, 49f, 66f, 120f, 10.5f)
         box(Color.White, 197f, 92f, 34f, 34f, 3.5f)
         translate(200.5f, 95.5f) { code(27f) }
-        corners(Brand, 190f, 85f, 48f)
+        corners(Moon, 190f, 85f, 48f)
     }
 }
 

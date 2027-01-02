@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// Follows the phone's calls and holds what the menu shows.
 @MainActor @Observable
@@ -24,23 +25,34 @@ final class PhoneMonitor {
     @ObservationIgnored private(set) var dialedHere = false
     /// Called with the name or number of a caller you missed, or nil if it was hidden.
     @ObservationIgnored var onMissedCall: (_ caller: String?) -> Void = { _ in }
+    enum CallEnd { case notAnswered, ended }
+    /// Called with the other person's name or number when a call you dialed here or talked on here is over.
+    @ObservationIgnored var onCallOver: (_ end: CallEnd, _ person: String?) -> Void = { _, _ in }
+    @ObservationIgnored private var callNumber = ""
+    @ObservationIgnored private var hungUpHere = false
     @ObservationIgnored private let companion: Companion
     let sound: MacSound
     /// Whether calls you dial or accept on this Mac also use its microphone and speakers.
     private(set) var talksOnMac: Bool
     /// The current call moves to this Mac as soon as it's picked up.
     private(set) var movesToMac = false
+    @ObservationIgnored private let ringback: any RingPlayer
+    @ObservationIgnored private var isRingingBack = false
     @ObservationIgnored private let defaults: UserDefaults
     private static let savedKey = "talksOnMac"
+    private static let log = Logger(subsystem: "local.relay.Relay", category: "calls")
     @ObservationIgnored private var clearResult: Task<Void, Never>?
     @ObservationIgnored private var clearSent: Task<Void, Never>?
     @ObservationIgnored private var activity: (any NSObjectProtocol)?
 
-    init(companion: Companion, sound: MacSound? = nil, defaults: UserDefaults = .standard) {
+    init(
+        companion: Companion, sound: MacSound? = nil, ringback: (any RingPlayer)? = nil, defaults: UserDefaults = .standard
+    ) {
         self.companion = companion
         self.defaults = defaults
         talksOnMac = defaults.bool(forKey: Self.savedKey)
         self.sound = sound ?? MacSound(companion: companion)
+        self.ringback = ringback ?? RingbackTone()
         companion.onCalls = { [weak self] in self?.refresh() }
         companion.hasContacts = { [weak self] in self?.contacts.isEmpty == false }
         companion.onContacts = { [weak self] in
@@ -101,13 +113,19 @@ final class PhoneMonitor {
     func dial(_ number: String) {
         if !isBusy {
             dialedHere = true
+            callNumber = number
+            hungUpHere = false
             planMove()
         }
         perform({ try await $0.dial(number) })
     }
 
     func answer() {
-        if !isBusy { planMove() }
+        if !isBusy {
+            planMove()
+            callNumber = incomingNumber ?? ""
+            hungUpHere = false
+        }
         perform({ try await $0.answer() })
     }
 
@@ -116,6 +134,7 @@ final class PhoneMonitor {
         talksOnMac = isOn
         defaults.set(isOn, forKey: Self.savedKey)
         if callState == .calling { movesToMac = isOn }
+        updateRingback()
         if isOn { sound.askForMicrophone() }
         if isOn && !isSecondCall && callState != .onCall && canTalkOnMac { sound.prepare() }
     }
@@ -136,7 +155,15 @@ final class PhoneMonitor {
     func hangUp() {
         // The button is off then too. Decline is the one for a second call.
         guard !isSecondCall else { return }
-        perform({ try await $0.hangUp() })
+        guard !isBusy else { return }
+        // Before asking, because the call can end before the phone's answer arrives.
+        hungUpHere = true
+        perform({ [weak self] in
+            do { try await $0.hangUp() } catch {
+                self?.hungUpHere = false
+                throw error
+            }
+        })
     }
 
     func setRinging(_ isOn: Bool) {
@@ -213,11 +240,22 @@ final class PhoneMonitor {
                 try await action(companion)
             } catch {
                 actionError = error as? RelayError ?? .commandFailed
-                dialedHere = false
-                if callState != .calling { movesToMac = false }
+                // The phone may have started the call and only failed to say so.
+                if callState != .calling {
+                    dialedHere = false
+                    movesToMac = false
+                }
             }
             isBusy = false
         }
+    }
+
+    /// Plays while a call that will move here is going out. Otherwise you hear it on the phone.
+    private func updateRingback() {
+        let shouldRing = callState == .calling && movesToMac && canTalkOnMac && !isSecondCall
+        guard shouldRing != isRingingBack else { return }
+        isRingingBack = shouldRing
+        if shouldRing { _ = ringback.play() } else { ringback.stop() }
     }
 
     private func refresh() {
@@ -251,10 +289,20 @@ final class PhoneMonitor {
             actionError = nil
             if talksOnMac && !isSecondCall && canTalkOnMac { sound.prepare() }
         }
+        let wasHere = sound.state != .off
+        // Before the sound moves here, so that it isn't heard over the first words.
+        updateRingback()
         if callState != .onCall { sound.callEnded() }
         if callState == .onCall && movesToMac { sound.start(isNewCall: true) }
         if callState != .calling { movesToMac = false }
         onCallChanged(previous, callState)
-        if callState != .calling { dialedHere = false }
+        if callState == .idle && (previous == .calling || previous == .onCall) {
+            // Says nothing about who it was.
+            Self.log.notice("Call over. Answered: \(previous == .onCall), dialed here: \(self.dialedHere), sound here: \(wasHere), hung up here: \(self.hungUpHere)")
+            if dialedHere || wasHere {
+                onCallOver(wasNotAnswered && !hungUpHere ? .notAnswered : .ended, name(for: callNumber))
+            }
+        }
+        if callState != .calling && callState != .onCall { dialedHere = false }
     }
 }

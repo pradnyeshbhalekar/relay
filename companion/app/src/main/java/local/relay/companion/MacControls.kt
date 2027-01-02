@@ -84,6 +84,8 @@ object MacControls {
 
     fun next() = send("next", null, "Your Mac couldn't do that.")
     fun previous() = send("previous", null, "Your Mac couldn't do that.")
+    /** A little louder or quieter, for a button. The Mac knows how loud it is. */
+    fun step(isUp: Boolean) = send(if (isUp) "louder" else "quieter", null, "Your Mac's volume can't be changed right now.")
     fun lock() = send("lock", null, "Your Mac didn't confirm that it's locked.")
 
     fun mute(isOn: Boolean) {

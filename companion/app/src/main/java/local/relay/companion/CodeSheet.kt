@@ -16,6 +16,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -39,7 +40,7 @@ fun CodeSheet(code: String, isConnected: Boolean, actions: Actions) {
         ) {
             Text(
                 when { isRelay -> "Pair with this Mac?"; link != null -> "Web link"; else -> "Text" },
-                Modifier.semantics { heading() }, color = colors.onSurface, style = type.titleLarge)
+                Modifier.semantics { heading() }, color = colors.onSurface, style = type.headlineSmall)
             if (isRelay) {
                 Text(
                     "This is a pairing code from Relay. This phone is already paired, and it can only be paired with one " +
@@ -53,7 +54,7 @@ fun CodeSheet(code: String, isConnected: Boolean, actions: Actions) {
                 Modifier.padding(top = 16.dp, bottom = 24.dp).fillMaxWidth(), shape = MaterialTheme.shapes.large,
                 color = colors.surfaceContainerHighest,
             ) {
-                SelectionContainer(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(16.dp)) {
+                SelectionContainer(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(20.dp)) {
                     Text(code, color = colors.onSurface, style = type.bodyLarge)
                 }
             }
@@ -75,5 +76,7 @@ fun CodeSheet(code: String, isConnected: Boolean, actions: Actions) {
 @Composable
 private fun Other(text: String, isEnabled: Boolean, onClick: () -> Unit) =
     TextButton(onClick, Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 52.dp), isEnabled) {
-        Text(text, style = MaterialTheme.typography.titleMedium)
+        Text(
+            text, color = if (isEnabled) MaterialTheme.colorScheme.onSurface else Color.Unspecified,
+            style = MaterialTheme.typography.titleMedium)
     }

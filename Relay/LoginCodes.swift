@@ -22,9 +22,7 @@ final class LoginCodes {
         }
     }
     private(set) var latest: Code?
-    private(set) var isAllowingHidden = false
     private(set) var hasAllowedHidden = false
-    private(set) var allowError: RelayError?
 
     /// Called for codes that only came as a text. Notifications already show their own.
     @ObservationIgnored var onTextCode: (Code) -> Void = { _ in }
@@ -99,17 +97,6 @@ final class LoginCodes {
         return true
     }
 
-    /// Android hides codes from apps like Relay. Only adb can turn that off, with the phone on a cable.
-    func allowHidden() {
-        guard !isAllowingHidden else { return }
-        isAllowingHidden = true
-        allowError = nil
-        Task {
-            do {
-                try await PhoneSetup.allowHiddenCodes()
-                hasAllowedHidden = true
-            } catch { allowError = error as? RelayError ?? .commandFailed }
-            isAllowingHidden = false
-        }
-    }
+    /// Android only shows them to Relay after a restart.
+    func hiddenAllowed() { hasAllowedHidden = true }
 }

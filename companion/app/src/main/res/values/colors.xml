@@ -1,7 +1,7 @@
 <resources>
     <color name="brand">#2F6BFF</color>
     <!-- Behind the app while it opens. The same as the background in Look.kt. -->
-    <color name="background">#FFFFFF</color>
+    <color name="background">#F3EBDC</color>
     <!-- The ink and the red of the icon. -->
     <color name="logo">#16181D</color>
     <color name="logo_moon">#F0482E</color>

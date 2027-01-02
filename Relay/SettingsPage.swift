@@ -9,6 +9,7 @@ struct SettingsPage: View {
     @Bindable var copies: PhoneCopies
     @Bindable var touchpad: Touchpad
     let showPairing: () -> Void
+    @AppStorage(FrostedGlass.savedKey) private var isBlurred = false
     @AppStorage(MenuBarStay.savedKey) private var staysInMenuBar = true
     @AppStorage(MacApps.savedKey) private var skipsOpenApps = true
 
@@ -17,7 +18,7 @@ struct SettingsPage: View {
             Section("Phone") { PhoneSettings(companion: notifications.companion, showPairing: showPairing) }
             Section("Calls") {
                 Toggle("Talk on this Mac", isOn: Binding(get: { monitor.talksOnMac }, set: { monitor.setTalksOnMac($0) }))
-                Hint("Calls you pick up or dial on this Mac use its microphone and speakers. Calls you answer on the phone stay there. After the phone restarts, connect a USB cable or turn on Wireless debugging once.")
+                Hint("Calls you pick up or dial on this Mac use its microphone and speakers. Calls you answer on the phone stay there. After the phone restarts, Relay asks you to plug it in once.")
             }
             Section("Clipboard") {
                 Toggle("Copy to phone automatically", isOn: $clipboard.isOn)
@@ -26,7 +27,7 @@ struct SettingsPage: View {
                     Hint("In System Settings > Privacy & Security, always allow Relay to paste from other apps.")
                 }
                 Toggle("Copy from phone automatically", isOn: $copies.isOn)
-                Hint("Text you copy on the phone goes to this Mac, except what the phone marks as sensitive. After the phone restarts, connect a USB cable or turn on Wireless debugging once.")
+                Hint("Text you copy on the phone goes to this Mac, except what the phone marks as sensitive. After the phone restarts, Relay asks you to plug it in once.")
                 if copies.isOn {
                     if copies.state == .starting {
                         Hint("Starting on the phone…")
@@ -63,17 +64,9 @@ struct SettingsPage: View {
             Section("Login codes") {
                 Toggle("Show login codes from texts", isOn: $codes.isOn)
                     .help("Your phone sends its latest texts to this Mac as they arrive, so Relay can find codes in them")
-                HStack {
-                    Hint(codes.hasAllowedHidden
-                        ? "Allowed. Restart the phone to finish."
-                        : "If Android hides codes in notifications, connect a USB cable and allow them once.")
-                    Spacer()
-                    if !codes.hasAllowedHidden {
-                        Button("Allow hidden codes") { codes.allowHidden() }.disabled(codes.isAllowingHidden)
-                            .help("Lets Relay on the phone read notifications Android marks as sensitive, and texts with codes right away")
-                    }
-                }
-                if let error = codes.allowError { ErrorText(error.message) }
+                Hint(codes.hasAllowedHidden
+                    ? "Hidden codes are allowed. Restart the phone to finish."
+                    : "While this is on, plugging in your phone also lets Relay read the codes Android hides in notifications.")
             }
             Section("Show notifications from") {
                 if !notifications.isAllowed {
@@ -102,6 +95,8 @@ struct SettingsPage: View {
                 Toggle("Keep in the menu bar when I quit", isOn: $staysInMenuBar)
                     .help("Cmd+Q and Quit in the Dock close the window, and calls and codes still come in. To quit completely, use Quit in the menu bar menu")
                 OpenAtLoginToggle()
+                Toggle("Blurred background", isOn: $isBlurred)
+                    .help("Shows what's behind Relay's window, softly blurred")
             }
         }
         .formStyle(.grouped)
@@ -142,10 +137,7 @@ private struct PhoneSettings: View {
             }
         }
         if companion.state == .connected && companion.calls == nil {
-            AllowCalls(companion: companion)
-        }
-        if let error = companion.setupError {
-            ErrorText(error.message)
+            AllowCalls()
         }
         if companion.state != .notPaired {
             Toggle("Use away from home", isOn: $companion.usesAway)

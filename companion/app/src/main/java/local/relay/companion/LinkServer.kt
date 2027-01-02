@@ -49,6 +49,8 @@ class LinkServer(private val listener: RelayListener) {
         @Volatile var isClosed = false
         /** Whether the Mac was told that its controls are on this phone's screen. */
         var isWatched = false
+        /** Whether the Mac was told that this phone shows a card for what it plays. */
+        var hasCard = false
         @Volatile var watches: Watches? = null
         @Volatile var touches: TouchQueue? = null
     }
@@ -198,6 +200,7 @@ class LinkServer(private val listener: RelayListener) {
     fun accessChanged() {
         statusChanged()
         client?.watches?.accessChanged()
+        macWatchChanged()
     }
 
     fun openOnMac(link: String): Boolean {
@@ -243,12 +246,23 @@ class LinkServer(private val listener: RelayListener) {
         runCatching {
             sender.execute {
                 val isOn = MacControls.isShown
-                if (me.mac?.hasControls != true || me.isWatched == isOn) return@execute
-                me.isWatched = isOn
-                runCatching { write(me, JSONObject().put("type", "macWatch").put("on", isOn).toString()) }
-                    .onFailure { runCatching { me.socket.close() } }
+                if (me.mac?.hasControls == true && me.isWatched != isOn) {
+                    me.isWatched = isOn
+                    tell(me, "macWatch", isOn)
+                }
+                val hasCard = MacCard.isAllowed(listener)
+                if (me.mac?.hasCard == true && me.hasCard != hasCard) {
+                    me.hasCard = hasCard
+                    tell(me, "macCard", hasCard)
+                    if (!hasCard) MacCard.hear(listener, null)
+                }
             }
         }
+    }
+
+    private fun tell(me: Client, type: String, isOn: Boolean) {
+        runCatching { write(me, JSONObject().put("type", type).put("on", isOn).toString()) }
+            .onFailure { runCatching { me.socket.close() } }
     }
 
     /**
@@ -424,6 +438,10 @@ class LinkServer(private val listener: RelayListener) {
                         val file = incoming(message)!!
                         file.finish(message.getLong("size"))
                         incoming = null
+                        // It's saved either way.
+                        if (message.optBoolean("copy") && file.type.startsWith("image/")) runCatching {
+                            copy(ClipData.newUri(listener.contentResolver, "From your Mac", file.uri))
+                        }
                         Recent.add(listener, file.name, isFromMac = true, place = file.uri)
                     })
                     "fileCancel" -> if (incoming(message) != null) { incoming?.discard(); incoming = null }
@@ -441,7 +459,15 @@ class LinkServer(private val listener: RelayListener) {
                     "dnd" -> watches.setQuiet(message)
                     "watchPictures" -> watches.watchPictures(
                         message.optBoolean("screenshots"), message.optBoolean("photos"))
-                    "macMedia" -> if (client === me) MacControls.hear(MacMedia.from(message))
+                    "macCover" -> if (client === me && me.hasCard) {
+                        val data = Base64.decode(message.getString("data"), Base64.DEFAULT)
+                        MacCard.hearCover(listener, message.getString("title").trim(), data)
+                    }
+                    "macMedia" -> if (client === me) {
+                        val media = MacMedia.from(message)
+                        MacControls.hear(media)
+                        if (me.hasCard) MacCard.hear(listener, media, me.mac?.name.orEmpty())
+                    }
                     "done" -> me.questions.remove(message.getString("id"))?.complete(message.isNull("error"))
                     "soundSecret" -> confirm(me, message, attempt {
                         CallSound.saveSecret(listener, message.getString("secret"))
@@ -511,6 +537,7 @@ class LinkServer(private val listener: RelayListener) {
             if (client === me) {
                 client = null
                 MacControls.hear(null)
+                MacCard.hear(listener, null)
                 if (!stopped) macLeft()
             }
             incoming?.discard()
@@ -584,8 +611,9 @@ class LinkServer(private val listener: RelayListener) {
     private fun saving(action: () -> Unit): String? = try { action(); null } catch (_: Exception) { "fileNotSaved" }
 
     /** Android lets background apps write to the clipboard, but not read it. */
-    private fun copy(text: String, isSecret: Boolean) {
-        val clip = ClipData.newPlainText("From your Mac", text)
+    private fun copy(text: String, isSecret: Boolean) = copy(ClipData.newPlainText("From your Mac", text), isSecret)
+
+    private fun copy(clip: ClipData, isSecret: Boolean = false) {
         clip.description.extras = PersistableBundle().apply {
             // Keeps passwords out of the preview Android shows.
             if (isSecret) putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)

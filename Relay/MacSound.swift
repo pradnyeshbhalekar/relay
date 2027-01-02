@@ -63,6 +63,34 @@ final class MacSound {
         }
     }
 
+    /// Whether the helper on the phone runs. Without a call the phone refuses the sound, which shows that it does.
+    func hasHelper() async -> Bool {
+        // A call is using it, or about to.
+        guard state == .off, preparing == nil else { return true }
+        let trial = UUID().uuidString
+        do {
+            try await companion.startSound(trial)
+            companion.stopSound(trial)
+        } catch RelayError.soundHelperMissing { return false } catch {}
+        return true
+    }
+
+    /// Ahead of the next call, so that it has nothing to wait for.
+    func startHelperNow() async throws {
+        guard state == .off, preparing == nil else { return }
+        let starting = Task { [self] in
+            let trial = UUID().uuidString
+            do {
+                try await connect(trial)
+                companion.stopSound(trial)
+            } catch RelayError.soundRefused {}
+        }
+        // A call that starts now waits for this one.
+        preparing = Task { _ = await starting.result }
+        defer { preparing = nil }
+        try await starting.value
+    }
+
     /// `isNewCall` is for a call that was picked up just now, which Android can take a moment to notice.
     func start(isNewCall: Bool = false) {
         guard state == .off else { return }

@@ -120,7 +120,7 @@ class PhoneMusic(
     /** False if there's nothing to control, or it can't do this. */
     fun control(action: String): Boolean {
         // The Mac may also ask without watching.
-        val session = chosen(if (isOn) sessions else active().map(::Session)) ?: return false
+        val session = chosen(if (isOn) sessions else active().filter { it.packageName != listener.packageName }.map(::Session)) ?: return false
         val buttons = session.controller.transportControls
         when (action) {
             "playPause" -> if (session.isPlaying) buttons.pause() else buttons.play()
@@ -136,7 +136,8 @@ class PhoneMusic(
 
     private fun use(controllers: List<MediaController>) {
         val old = sessions.associateBy { it.token }
-        sessions = controllers.map { old[it.sessionToken] ?: Session(it).apply { controller.registerCallback(this, handler) } }
+        // Relay's own is the Mac's music, in MacCard.
+        sessions = controllers.filter { it.packageName != listener.packageName }.map { old[it.sessionToken] ?: Session(it).apply { controller.registerCallback(this, handler) } }
         (old.values - sessions.toSet()).forEach { it.controller.unregisterCallback(it) }
     }
 

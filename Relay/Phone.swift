@@ -129,7 +129,7 @@ enum RelayError: String, Error {
         case .alertsNotAllowed:
             "Open Relay on the phone and tap Allow links and Ring my phone."
         case .nothingToCopy:
-            "Copy some text on this Mac first."
+            "Copy some text or a photo on this Mac first."
         case .clipboardTooLong:
             "That's too much text to copy. Send it as a file instead."
         case .fileUnreadable:

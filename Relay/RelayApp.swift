@@ -104,7 +104,7 @@ private struct PhoneMenu: View {
         Button("Send Files…") { Sending.chooseFiles(for: companion) }
             .keyboardShortcut("f", modifiers: [.command, .shift])
             .disabled(!companion.canSendFiles)
-        Button("Copy to Phone") { Sending.clipboard(with: monitor) }
+        Button("Copy to Phone") { Sending.clipboard(with: monitor, to: companion) }
             .keyboardShortcut("c", modifiers: [.command, .shift])
             .disabled(info?.canShare != true)
         Button("Send Link") { Sending.copiedLink(with: monitor) }
@@ -176,6 +176,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private(set) lazy var copies = PhoneCopies(companion: companion, clipboard: clipboard)
     private(set) lazy var touchpad = Touchpad(companion: companion)
     private(set) lazy var controls = MacControls(companion: companion)
+    private(set) lazy var playing = PlayingWatch(companion: companion)
+    private(set) lazy var cable = CableSetup(companion: companion, monitor: monitor, copies: copies, codes: codes)
     private let ringWindow = RingWindow()
     private var hasIcon = false
 
@@ -195,9 +197,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         ringer.onChange = { [ringer, ringWindow] in ringWindow.ringingChanged($0) { ringer.stop() } }
         companion.macDetails = MacDetails.current
         _ = controls
+        _ = playing
         _ = pictures
         _ = copies
         _ = touchpad
+        cable.onNotice = { NotificationMonitor.showCable($0) }
+        cable.onReady = { NotificationMonitor.clearCable() }
+        cable.start()
         companion.onLink = { NSWorkspace.shared.open($0) }
         companion.onClipboard = { [clipboard] in clipboard.take($0) }
         companion.onFile = { NotificationMonitor.showFile($0) }
@@ -228,6 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         codes.start()
         monitor.onMissedCall = { NotificationMonitor.showMissedCall(from: $0) }
+        monitor.onCallOver = { NotificationMonitor.showCallOver($0, with: $1) }
         monitor.start()
 
         UNUserNotificationCenter.current().delegate = self

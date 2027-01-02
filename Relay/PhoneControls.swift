@@ -139,8 +139,8 @@ struct QuickActions: View {
                     Sending.chooseFiles(for: companion)
                 }
                 button(monitor.justSent == .clipboard ? "Copied" : "Copy to phone", "doc.on.clipboard",
-                    "Puts the text you copied on the phone's clipboard", isOn: canShare) {
-                    if monitor.justSent != .clipboard { Sending.clipboard(with: monitor) }
+                    "Puts the text or photo you copied on the phone's clipboard. Photos and files also go to its Downloads", isOn: canShare) {
+                    if monitor.justSent != .clipboard { Sending.clipboard(with: monitor, to: companion) }
                 }
             }
             GridRow {
@@ -180,13 +180,7 @@ struct QuickActions: View {
 
 /// Shown while the phone doesn't let Relay control calls.
 struct AllowCalls: View {
-    let companion: Companion
-
     var body: some View {
-        HStack {
-            Text("To control calls, connect a USB cable once.").foregroundStyle(.secondary)
-            Spacer()
-            Button("Allow calls") { companion.allowCalls() }.disabled(companion.isAllowingCalls)
-        }
+        Text("To control calls, plug in your phone once. Relay does the rest.").foregroundStyle(.secondary)
     }
 }

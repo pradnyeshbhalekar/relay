@@ -121,7 +121,7 @@ fun SendSheet(macName: String?, transfer: Transfer, cancel: () -> Unit, retry: (
         ) {
             Text(
                 "Send to ${macName ?: "your Mac"}", Modifier.semantics { heading() },
-                color = colors.onSurface, style = MaterialTheme.typography.titleLarge)
+                color = colors.onSurface, style = MaterialTheme.typography.headlineSmall)
             transferNames(transfer)?.let {
                 Text(
                     it, Modifier.padding(top = 4.dp), color = colors.onSurfaceVariant, maxLines = 2,
