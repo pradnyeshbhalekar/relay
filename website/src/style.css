@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+@font-face { font-family: Schibsted; src: url("./font/schibsted-grotesk.woff2") format("woff2"); font-weight: 400 900; font-display: swap }
+
+:root { color-scheme: light dark; --ground: #F3EBDC; --ink: #16181D; --soft: #5A564D; --sheet: #FBF8F1; --raised: #FFFFFF; --line: #16181D1F }
+@media (prefers-color-scheme: dark) {
+  :root { --ground: #16181D; --ink: #F3EBDC; --soft: #B3ADA0; --sheet: #1D1F25; --raised: #2A2C33; --line: #F3EBDC24 }
+}
+
+@theme inline {
+  --font-sans: Schibsted, system-ui, sans-serif;
+  --color-ground: var(--ground);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-sheet: var(--sheet);
+  --color-raised: var(--raised);
+  --color-line: var(--line);
+  /* The same in light and dark. */
+  --color-night: #16181D;
+  --color-cream: #F3EBDC;
+  --color-moon: #F0482E;
+  --color-brand: #2F6BFF;
+  --color-call: #2DA44E;
+}
+
+@layer base {
+  html { scroll-behavior: smooth; scroll-padding-top: 88px }
+  body { background: var(--ground); color: var(--ink); overflow-x: clip; -webkit-font-smoothing: antialiased }
+  /* Only the page's own text can be selected. Pictures, buttons and the demos can't. */
+  body { -webkit-user-select: none; user-select: none }
+  main :is(h1, h2, h3, p, li, dt, dd):not(.fixed-text *), input, textarea { -webkit-user-select: text; user-select: text }
+  img, svg { -webkit-user-drag: none; -webkit-touch-callout: none }
+  button:not(:disabled) { cursor: pointer }
+  :focus-visible { outline: 3px solid var(--color-moon); outline-offset: 3px }
+}
+
+/* The splash screen, and the first screen arriving behind it. */
+.splash { animation: splash-leave .4s 1.8s ease-out forwards }
+/* Gone before the headline comes, so that they never overlap. */
+.splash svg { animation: splash-grow .28s 1.62s ease-in forwards }
+.splash-planet { transform-origin: 510px 513px; animation: splash-planet 1.2s cubic-bezier(.16, 1, .3, 1) both, splash-show .12s ease-out both }
+.splash-moon { transform-box: fill-box; transform-origin: center; will-change: transform; animation: splash-orbit 1.5s linear both, splash-behind 1.5s linear both }
+.splash-front { animation-name: splash-orbit, splash-front }
+.arrive { animation: arrive .9s calc(1.95s + var(--wait, 0s)) cubic-bezier(.2, .8, .2, 1) backwards }
+/* Warm light behind the devices. */
+.glow { background: radial-gradient(closest-side, color-mix(in srgb, var(--color-moon) 30%, transparent), transparent) }
+.seen .splash { display: none }
+.seen .arrive { animation: none }
+
+@keyframes splash-leave { to { opacity: 0; visibility: hidden } }
+@keyframes splash-grow { to { transform: scale(1.18); opacity: 0 } }
+@keyframes splash-show { from { opacity: 0 } }
+@keyframes splash-planet { from { transform: rotate(38deg) scale(.72) } }
+@keyframes arrive { from { transform: translateY(40px); opacity: 0 } }
+/* One way round: behind the planet, then across the front and into place. The easing is in the steps, so they're
+   played evenly. It changes sides at the far end, where it touches nothing. */
+@keyframes splash-orbit {
+  0.00% { transform: translate(120.8px, -152.6px) scale(0.876) }
+  2.08% { transform: translate(66.9px, -186.7px) scale(0.819) }
+  4.17% { transform: translate(-11.4px, -202.3px) scale(0.769) }
+  6.25% { transform: translate(-107.0px, -199.6px) scale(0.730) }
+  8.33% { transform: translate(-212.2px, -180.4px) scale(0.703) }
+  10.42% { transform: translate(-319.9px, -147.2px) scale(0.689) }
+  12.50% { transform: translate(-423.7px, -103.0px) scale(0.687) }
+  14.58% { transform: translate(-518.4px, -51.3px) scale(0.696) }
+  16.67% { transform: translate(-599.8px, 4.7px) scale(0.716) }
+  18.75% { transform: translate(-665.3px, 61.9px) scale(0.743) }
+  20.83% { transform: translate(-713.3px, 117.5px) scale(0.777) }
+  22.92% { transform: translate(-743.6px, 169.3px) scale(0.814) }
+  25.00% { transform: translate(-756.5px, 215.6px) scale(0.854) }
+  27.08% { transform: translate(-753.0px, 255.0px) scale(0.894) }
+  29.17% { transform: translate(-732.7px, 285.8px) scale(0.933) }
+  31.25% { transform: translate(-698.7px, 307.2px) scale(0.970) }
+  33.33% { transform: translate(-654.4px, 319.7px) scale(1.003) }
+  35.42% { transform: translate(-603.3px, 324.0px) scale(1.033) }
+  37.50% { transform: translate(-548.4px, 321.3px) scale(1.059) }
+  39.58% { transform: translate(-492.3px, 312.9px) scale(1.080) }
+  41.67% { transform: translate(-437.1px, 299.9px) scale(1.097) }
+  43.75% { transform: translate(-384.3px, 283.7px) scale(1.110) }
+  45.83% { transform: translate(-334.8px, 265.2px) scale(1.119) }
+  47.92% { transform: translate(-289.5px, 245.4px) scale(1.124) }
+  50.00% { transform: translate(-248.5px, 225.0px) scale(1.126) }
+  52.08% { transform: translate(-211.9px, 204.6px) scale(1.126) }
+  54.17% { transform: translate(-179.7px, 184.6px) scale(1.123) }
+  56.25% { transform: translate(-151.5px, 165.4px) scale(1.118) }
+  58.33% { transform: translate(-127.0px, 147.1px) scale(1.111) }
+  60.42% { transform: translate(-105.9px, 129.9px) scale(1.104) }
+  62.50% { transform: translate(-87.9px, 113.9px) scale(1.096) }
+  64.58% { transform: translate(-72.5px, 99.2px) scale(1.087) }
+  66.67% { transform: translate(-59.4px, 85.6px) scale(1.078) }
+  68.75% { transform: translate(-48.4px, 73.3px) scale(1.069) }
+  70.83% { transform: translate(-39.1px, 62.1px) scale(1.060) }
+  72.92% { transform: translate(-31.4px, 52.0px) scale(1.052) }
+  75.00% { transform: translate(-24.9px, 42.9px) scale(1.044) }
+  77.08% { transform: translate(-19.5px, 34.9px) scale(1.036) }
+  79.17% { transform: translate(-15.1px, 27.9px) scale(1.030) }
+  81.25% { transform: translate(-11.5px, 21.7px) scale(1.023) }
+  83.33% { transform: translate(-8.6px, 16.5px) scale(1.018) }
+  85.42% { transform: translate(-6.2px, 12.0px) scale(1.013) }
+  87.50% { transform: translate(-4.3px, 8.3px) scale(1.009) }
+  89.58% { transform: translate(-2.9px, 5.4px) scale(1.006) }
+  91.67% { transform: translate(-1.8px, 3.1px) scale(1.004) }
+  93.75% { transform: translate(-1.1px, 1.5px) scale(1.002) }
+  95.83% { transform: translate(-0.6px, 0.5px) scale(1.001) }
+  97.92% { transform: translate(-0.4px, -0.1px) scale(1.000) }
+  100.00% { transform: translate(0.0px, 0.0px) scale(1.000) }
+}
+@keyframes splash-front { 0%, 29.16% { visibility: hidden } 29.17%, 100% { visibility: visible } }
+@keyframes splash-behind { 0% { opacity: 0 } 14%, 29.16% { opacity: 1; visibility: visible } 29.17%, 100% { visibility: hidden } }
+
+/* Small things in the demos. */
+.pop { animation: pop .35s cubic-bezier(.2, 1.2, .4, 1) backwards }
+.ripple { animation: ripple .5s ease-out forwards }
+.ringing { transform-origin: 50% 10%; animation: ringing 1s ease-in-out infinite }
+@keyframes pop { from { transform: translateY(8px) scale(.96); opacity: 0 } }
+@keyframes ripple { from { transform: scale(.2); opacity: .8 } to { transform: scale(1.6); opacity: 0 } }
+@keyframes ringing { 25% { transform: rotate(-10deg) } 75% { transform: rotate(10deg) } }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto }
+  .splash { display: none }
+  *, ::before, ::after { animation: none !important; transition: none !important }
+}

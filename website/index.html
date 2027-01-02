@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Relay: your Android phone, on your Mac</title>
+    <meta name="description" content="Relay brings your Android phone’s calls, texts, notifications and files to your Mac." />
+    <meta name="theme-color" content="#F3EBDC" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#16181D" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" href="./img/icon.svg" type="image/svg+xml" />
+    <!-- The splash screen plays once per visit, not again when you come back to the page. -->
+    <script>
+      try {
+        if (sessionStorage.seen) document.documentElement.classList.add('seen')
+        sessionStorage.seen = 1
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <div id="root"><!--page--></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
